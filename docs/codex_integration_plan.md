@@ -1,10 +1,14 @@
 # Codex integration plan
 
-Status: **native hooks shipped in v0.4.0** (deterministic `PreToolUse` blocking on
-the surfaces Codex supports); the `AGENTS.md` instruction block is retained as an
-operational fallback and audit contract. A second deny surface,
-**`PermissionRequest`**, was added on top — a scar can deny the approval of a
-`Bash` / `apply_patch` / MCP request.
+Status: **all ten native Codex hook events registered, as of v0.8.0.** Three of
+them can block: **`PreToolUse`** (deterministic on the surfaces Codex exposes to
+it), **`PermissionRequest`** (a scar can deny the approval of a `Bash` /
+`apply_patch` / MCP request) and **`SubagentStop`**. Three carry context only:
+`SubagentStart`, `PreCompact`, `PostCompact`. The remaining four mirror the
+Claude Code lifecycle (`SessionStart`, `UserPromptSubmit`, `PostToolUse`,
+`Stop`). The `AGENTS.md` instruction block is retained as an operational
+fallback and audit contract. The sections below record how each surface landed,
+in the order it shipped.
 
 This document captures the concrete, test-backed integration for transferring
 Functional Scars to OpenAI Codex. OpenAI now ships a stable Codex hook API

@@ -25,7 +25,7 @@
   </p>
 </div>
 
-> Status: **alpha (v0.4.0)**. Install with `pip install fscars`. Core engine, Claude Code and Codex (native hooks) adapters, 5 starter scars, and the validation layers (`fscars.validation`) — a three-tier loop for turning observations into auditable outcomes — are working. Codex `PreToolUse` blocking is deterministic on the surfaces Codex supports (`Bash` / `apply_patch` / MCP); it remains a guardrail, not a complete boundary. Read [CHANGELOG.md](CHANGELOG.md) for the current state.
+> Status: **alpha (v0.8.0)**. Install with `pip install fscars`. Core engine, Claude Code and Codex adapters, 5 starter scars scaffolded by `fscar init`, and the validation layers (`fscars.validation`) — a three-tier loop for turning observations into auditable outcomes — are working. The Codex adapter registers all ten native hook events, three of which can block: `PreToolUse`, `PermissionRequest` and `SubagentStop`. `PreToolUse` intercepts the surfaces Codex exposes to it (`Bash` / `apply_patch` / MCP), which makes it a guardrail, not a complete boundary. Read [CHANGELOG.md](CHANGELOG.md) for the current state.
 
 ---
 
@@ -58,7 +58,7 @@ This repository is the first installable implementation of those invariants.
 ## Quick start
 
 ```bash
-pip install fscars            # v0.5.0 on PyPI
+pip install fscars            # latest release on PyPI
 cd your-project
 fscar init                    # creates .fscars/, scaffolds 5 starter scars, wires Claude Code
 fscar init --adapter codex    # same, but registers native Codex hooks (.codex/hooks.json)
