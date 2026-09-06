@@ -160,8 +160,95 @@ Allowed outcomes:
 * `unknown` — not yet classified.
 
 `OutcomeMarker.mark_manually(fires, event_id, outcome)` sets the human
-review flag, after which `classify_many(skip_marked=True)` (default) leaves
-the row alone.
+review flag and stamps the top rank, after which `classify_many(skip_marked=True)`
+(default) leaves the row alone. One caveat: marking `unknown` by hand protects
+nothing, because an `unknown` outcome is always overwritable.
+
+### Provenance and precedence
+
+More than one producer writes outcomes: a human marking one fire, a
+*specialized* marker that reconstructs a particular scar's outcome from richer
+evidence (a transcript, a diff, a downstream artifact), and the batch
+classifier. When they disagree about the same fire, rank decides:
+
+```
+manual  >  specialized  >  auto  >  none
+```
+
+A producer may overwrite an outcome only from a strictly higher rank — or
+rewrite **its own rank**. Rank decides, not identity: two producers you declare
+at the same rank do not protect each other, and a caller passing
+`provenance="manual"` overwrites a human label without needing `force`. An
+absent or `unknown` outcome protects nothing. The rule is
+enforced on both destructive paths: `classify_many` skips what it may not
+overwrite, and `apply` refuses the write itself (pass `force=True` only for a
+deliberate rebuild — it is the one path that can lower a row's rank).
+
+This matters because a batch classifier legitimately returns `unknown` for
+fires it cannot judge. Without precedence, a monthly run **deletes** the
+specialized labels instead of disputing them, and the deletion is invisible:
+the row still exists, the totals still move, and only a diff against a pre-run
+backup reveals it. A production deployment lost three months of labels this
+way before the backups showed what was happening.
+
+Declare a specialized marker in one of two ways:
+
+```python
+# 1. stamp the rank on the row as you write it (needs no registry)
+marker.apply(fires, decisions, marker="reconstruct_scar_x",
+             provenance="specialized")
+
+# 2. or register the marker name, so pre-existing rows rank correctly too
+batch = OutcomeMarker(specialized_markers=frozenset({"reconstruct_scar_x"}))
+```
+
+Register the name **before** the marker writes to production. An unregistered
+marker's rows rank as `auto`, and the next batch run is allowed to overwrite
+them.
+
+Protection of pre-existing rows is therefore opt-in, and its failure is silent
+by nature. Ask what a run would still delete:
+
+```python
+fires = list(fires)                              # not a generator: it is read twice
+at_risk = marker.unprotected_overwrites(fires)   # [] when nothing is exposed
+```
+
+Pass `batch_marker=` if your batch writes under a name other than
+`auto_classify_rules`, or the guard flags the batch's own rows.
+
+Each row it returns carries a non-`unknown` outcome written by some other
+producer that nothing currently protects. Assert it is empty before a batch
+run, or log it — silence is not evidence of safety here, since the failure
+mode is a deletion that leaves the row in place.
+
+A value in `outcome_provenance` that this version does not recognise — a newer
+rank, a different spelling, a hand-edited row — **fails closed**: it ranks as
+`manual` rather than being sunk to `auto`, so an unknown producer's label is
+never silently overwritten.
+
+A deliberate rebuild is the **pair** `classify_many(skip_marked=False)` plus
+`apply(..., force=True)`. Skipping `force` silently writes only the subset that
+precedence allows, which is a rebuild that looks like it worked:
+
+```python
+decisions = marker.classify_many(fires, skip_marked=False)
+marker.apply(fires, decisions, force=True)      # without force: partial, silent
+```
+
+Never the routine path. A non-manual write also drops `reviewed_by_human` from
+the row, so a machine label does not keep wearing the human flag.
+
+An invariant worth testing in your own pipeline: **two consecutive batch runs,
+with no new evidence, leave every historical `outcome` field identical.** If
+they do not, the pipeline is destroying its own series. Compare the `outcome`
+field, not the whole row — `outcome_marked_at` is rewritten whenever a
+producer legitimately re-runs over its own rank.
+
+It is a stable-state check, not a detector: the deletion happens on run 1 and
+the invariant is green from run 2 onward. It tells you the pipeline has stopped
+destroying history, never that it never did. Only a diff against a pre-run
+backup answers that.
 
 ## Dashboard
 

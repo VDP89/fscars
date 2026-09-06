@@ -16,10 +16,11 @@ JSONL stores or in-memory pipelines uniformly.
 
 from fscars.validation.cross_link import cross_link_fires_opps
 from fscars.validation.llm import LLMClassifier, LLMVerdict
-from fscars.validation.outcome import OutcomeMarker
+from fscars.validation.outcome import PROVENANCE_RANKS, OutcomeMarker
 from fscars.validation.rules import RulesEngine, Verdict, apply_decisions
 
 __all__ = [
+    "PROVENANCE_RANKS",
     "LLMClassifier",
     "LLMVerdict",
     "OutcomeMarker",

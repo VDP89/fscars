@@ -13,6 +13,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Logo + brand assets.
 - Homebrew tap.
 
+## [0.9.0] — 2026-09-06
+
+Outcome labels survive a batch run **once their producer is declared**. Found in production: a monthly pipeline was reducing a specialized marker's labels to `unknown` on every run, and the loss was only visible by diffing against the backup the run itself had just written.
+
+### Added
+
+- **Provenance precedence for outcomes (`manual > specialized > auto > none`).** `OutcomeMarker` gains `provenance_of(fire)` and `may_overwrite(fire, provenance)`, plus the `PROVENANCE_RANKS` table. A producer may overwrite an outcome only from a strictly higher rank, or rewrite **its own rank** — rank decides, not producer identity, so two markers declared at the same rank do not protect each other. An absent or `unknown` outcome protects nothing. The rule is enforced on both destructive paths — `classify_many` skips what it may not overwrite, and `apply` refuses the write.
+- **`OutcomeMarker.apply(..., provenance=..., force=...)`** stamps `outcome_provenance` on each row it writes and honours precedence. `provenance` defaults to `"auto"`, which is what the batch classifier is; `"none"` is rejected as a write rank (it is a read sentinel). `force=True` bypasses the check for a deliberate rebuild — pair it with `classify_many(skip_marked=False)`, since `apply` re-checks precedence and would otherwise write only a subset in silence. A non-manual write also drops `reviewed_by_human`, so a machine label cannot keep the human flag and freeze the row at the top rank.
+- **`OutcomeMarker.unprotected_overwrites(fires, batch_marker=...)`** returns the rows a batch pass would still overwrite despite another producer's label — including rows with no `outcome_marked_by` at all — the signature of the original incident. Protection of pre-existing rows is opt-in and its failure is silent, so this makes the remaining exposure observable instead of assumed.
+- **`OutcomeMarker(specialized_markers=...)`** ranks named `outcome_marked_by` values as `"specialized"`, so rows written before `outcome_provenance` existed still rank correctly. Register a marker name before it writes to production; undeclared rows rank as `auto` and stay overwritable (pinned as behaviour, and reported by `unprotected_overwrites`).
+
+### Fixed
+
+- **A batch run no longer deletes a specialized marker's labels.** `classify_many(skip_marked=True)` previously skipped a fire only when `reviewed_by_human` was set, so any marker that identified its work through `outcome_marked_by` was re-classified — and a batch classifier that returns `unknown` for fires it cannot judge turns that into silent data loss.
+- **`provenance_of` revises rank upward only.** It now returns the highest rank any signal supports instead of the first one matched, so a stamped `outcome_provenance="auto"` can no longer mask a `reviewed_by_human` row and strip its protection permanently.
+- **An unrecognised `outcome_provenance` fails closed.** A value this version does not know — a newer rank, a different spelling, a hand-edited row — ranks as `manual` instead of being sunk to `auto` and deleted by the next batch pass.
+
+### Changed
+
+- `mark_manually` stamps `outcome_provenance="manual"` alongside `reviewed_by_human=True`. Both are read.
+- Behaviour change for rows carrying `outcome_marked_by="manual"` **without** a truthy `reviewed_by_human`: previously re-classified, now protected. This is strictly more protective; no other legacy row shape changes.
+- `PROVENANCE_RANKS` is re-exported from `fscars.validation`.
+- Removed the unused private `_is_human_marked` helper; its two responsibilities now live in `may_overwrite` and `provenance_of`.
+
+### Notes
+
+- Codex adapter parity for this change is not included; the precedence logic is transport-agnostic and lives in `fscars.validation.outcome`.
+- This release was cold-audited before merge. The audit rejected the first version: `apply` wrote unconditionally while the docs promised precedence, so the documented path for a specialized marker deleted a human label — the same defect one rank up. That, and two silent-degradation paths, are the `Fixed` entries above. A second round caught five more: a rebuild that had become partial and silent, a machine label left wearing the human flag, a guard blind to rows with no producer, a `tomllib` import that would have broken the Python 3.10 CI jobs, and two doc claims stronger than the code.
+
 ## [0.8.0] — 2026-06-05
 
 Completes native Codex hook coverage: `fscar init --adapter codex` now registers every documented Codex hook event.
