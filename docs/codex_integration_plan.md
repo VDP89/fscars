@@ -72,19 +72,26 @@ canonical `Bash`, with the original command in `tool_input.command`. On
 - PowerShell `Get-Content` / `gc` with a Windows `cwd` and a limited set of
   path/read options.
 
-Only the first pipeline stage is parsed, so `cat a.md | tee b.md` records
-`a.md`, never `b.md`. Quoted paths, Windows absolute paths, and paths relative
-to the hook payload's `cwd` are supported. Redirection, command chains,
-globbing, recursive search, command substitution, `python -c`, unknown options,
-or malformed inputs fail closed to no read. The engine logs each returned path
-independently through the existing never-raise `log_read` boundary.
+The first pipeline stage is credited only when every later stage is one of the
+pass-through commands `head`, `tail`, `less`, `more`, `cat`, `tee`, or `nl`.
+Thus `cat a.md | tee b.md` records `a.md`, never `b.md`, while
+`cat a.md | wc -l` records nothing because the file body did not reach the
+transcript. Quoted paths, Windows absolute paths, and paths relative to the hook
+payload's `cwd` are supported. Redirection, command chains, globbing, recursive
+search, command substitution, `python -c`, unknown options, or malformed inputs
+fail closed to no read. The engine normalizes third-party adapter results inside
+its never-raise telemetry boundary and logs only string paths.
 
-For native payloads (identified by the presence of `tool_response`), each
-candidate must also still be a regular, readable file. This rejects missing
-targets and directories after failed commands. Codex `PostToolUse` currently
-has no structured exit status, so a command that fails while naming an
-otherwise readable file cannot be distinguished perfectly; that residual case
-remains an upstream telemetry limitation.
+A native payload is identified explicitly by the documented
+`hook_event_name: "PostToolUse"` shape, not by the presence of any response key.
+Its string `tool_response` must be non-empty after trimming. A first output line
+containing a known PowerShell or shell failure signature also produces no read;
+the response body therefore distinguishes these failures even though the event
+has no structured exit status. Each local candidate must still be a regular,
+readable file, which rejects missing targets and directories. UNC candidates
+skip that filesystem stat so the synchronous hook cannot block on a network
+share. An unrecognized failure that names an otherwise readable file remains a
+residual upstream telemetry limitation.
 
 This is an **observational surface only**: it neither blocks nor injects
 context. The engine-side adapter hook was chosen so the original `Bash`
@@ -92,12 +99,14 @@ context. The engine-side adapter hook was chosen so the original `Bash`
 failure is swallowed and cannot change the host's exit code.
 
 For prompts, the adapter confirms the official `UserPromptSubmit.prompt` field
-and adds `<subagent_notification>` to its defaults. Codex's source renders
-completed subagent status as a user-role fragment with that marker
+and adds `<subagent_notification>` to its defaults. The marker is present in
+Codex's source as a user-role fragment for completed subagent status
 ([source](https://github.com/openai/codex/blob/main/codex-rs/core/src/context/subagent_notification.rs)).
-It joins the shared `<task-notification>` / `<scheduled-task` defaults. The
-filter runs before any scar, emits `{}`, exits 0, and writes no fire. This is
-**suppression, not a block or context injection**.
+Whether that fragment can reach `UserPromptSubmit` is not established; keeping
+the marker is harmless if it never reaches the hook. It joins the shared
+`<task-notification>` / `<scheduled-task` defaults. When a matching prompt does
+reach the hook, the filter runs before any scar, emits `{}`, exits 0, and writes
+no fire. This is **suppression, not a block or context injection**.
 
 No Codex-specific scheduled-task or resume prefix is claimed. The official hook
 contract models resume as `SessionStart` with source `resume`, not as a

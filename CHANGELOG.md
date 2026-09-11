@@ -16,13 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one file, and Windows `Get-Content`), resolves relative paths against the
   payload `cwd`, normalizes them with the same function as pointer joins, and
   appends one `reads.jsonl` event per file. Native payload candidates must also
-  still be regular, readable files. The original tool name and raw command stay
-  intact for tool-scoped scars. `run_hook` pins both fire and read logs to the
-  project resolved from the hook payload, independent of the launcher's working
+  still be regular, readable files. Pipeline reads are credited only through a
+  seven-command pass-through whitelist; native empty/error responses, sink
+  stages, output-only search flags, blocking read modes, malformed adapter
+  results, and unsupported `+` options fail closed. UNC candidates avoid a
+  synchronous network stat. The original tool name and raw command stay intact
+  for tool-scoped scars. `run_hook` pins both fire and read logs to the project
+  resolved from the hook payload, independent of the launcher's working
   directory.
-- **Codex automatic-prompt defaults.** Codex adds the source-verified
-  `<subagent_notification>` user-fragment marker to the engine's existing
-  task/scheduled markers. `run_hook` now uses the active adapter's defaults;
+- **Codex automatic-prompt defaults.** Codex adds the
+  `<subagent_notification>` marker present in the Codex source to the engine's
+  existing task/scheduled markers; whether that fragment reaches
+  `UserPromptSubmit` remains unverified, and the filter is harmless if it does
+  not. `run_hook` now uses the active adapter's defaults;
   `FSCARS_AUTOMATIC_PROMPT_PREFIXES` still overrides them, including an empty
   value to disable filtering.
 
