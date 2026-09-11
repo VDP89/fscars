@@ -22,11 +22,18 @@ class ScarOutput:
         Short marker shown to the operator (Claude Code surface).
     block
         If True, the engine emits exit code 2 (denies the tool call).
+    recommended
+        Files the scar pointed the agent at *by name* (a recall scar, for
+        example). Recorded on the fire so `fscar pointers` can later join
+        the fire to the session's reads and report whether any of them was
+        actually opened. Naming a file delivers a pointer; it does not
+        enforce the read.
     """
 
     additional_context: str = ""
     system_message: str = ""
     block: bool = False
+    recommended: tuple[str, ...] = ()
 
     @property
     def is_empty(self) -> bool:
@@ -129,6 +136,7 @@ class FunctionalScar(ABC):
             trigger_match=self.trigger_match(payload),
             tokens_added=estimate_tokens(output.additional_context, output.system_message),
             latency_ms=latency_ms,
+            recommended=list(output.recommended),
         )
         return output, fire_record
 

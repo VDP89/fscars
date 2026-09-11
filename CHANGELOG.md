@@ -13,6 +13,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Logo + brand assets.
 - Homebrew tap.
 
+## [0.10.0] — 2026-09-11
+
+The census release. A five-month blind measurement of the recall scar this package abstracts (*Injected Recommendations Are Not Enforcement*, [doi:10.5281/zenodo.22709602](https://doi.org/10.5281/zenodo.22709602)) found two things worth turning into code: 43.7 % of the scar's firings landed on prompts no human wrote, and after a relevant pointer the relevant file was opened 23.6 % of the time. Naming a file delivers a pointer; it does not enforce the read. This release filters the first and measures the second.
+
+### Added
+
+- **Automatic-prompt filter in the engine.** A `UserPromptSubmit` whose prompt starts with `<task-notification>` or `<scheduled-task` (`AUTOMATIC_PROMPT_PREFIXES`) is a harness-written prompt: no scar is consulted and nothing is logged. `HookPayload.is_automatic_prompt()` tests the first characters after leading whitespace only, so the count is a form anyone with the log can reproduce. `engine.run(..., automatic_prompt_prefixes=...)` overrides the markers; `None` disables the filter. `EngineResult.filtered_automatic_prompt` says when it applied.
+- **`ScarOutput.recommended` and `FireRecord.recommended`.** A scar that points the agent at files by name declares them; the fire carries them. Additive field, older records validate with an empty list.
+- **Reads log.** Every `PostToolUse` of a read tool (`READ_TOOL_NAMES`, currently Claude Code's `Read`) appends `{timestamp, session_id, file_path}` to `.fscars/logs/reads.jsonl`, whether or not a scar matched. Same session key as the fire record, so the two join.
+- **`fscar pointers`.** Per scar: fires that carried pointers, fires followed by a read of any recommended file later in the same session (lax), the read rate over fires whose session has read events, fires with no read signal at all, and the files most often recommended and never opened. `fscars.core.reads.pointer_stats` is the library form.
+- **Starter `recall_pointer.py`.** Matches the operator's prompt against `.fscars/index.md` (one note per line, markdown link or bare path first) by shared words, injects the names of the top three entries with at least two shared words, records them as `recommended`. Inert until the index has an entry. `fscar init` now scaffolds it and seeds a commented `index.md`.
+- **`docs/pointer_delivery_is_not_enforcement.md`** with the census table and what the read rate does and does not mean.
+
+### Changed
+
+- `fscar init` scaffolds six starters instead of five.
+
+### Notes
+
+- The Codex adapter does not produce read events yet: Codex reads files through shell commands and `apply_patch`, not a `Read` tool. `fscar pointers` shows Codex fires as "no read signal" until the adapter maps those. The automatic-prompt filter applies to both adapters, since it runs in the engine.
+- Relevance of a pointer is a judgment this release does not make; the read rate bounds the loss at the delivery-to-loading link and nothing more. Whether the correction was then applied remains unmeasured, here and in the paper.
+
 ## [0.9.0] — 2026-09-06
 
 Outcome labels survive a batch run **once their producer is declared**. Found in production: a monthly pipeline was reducing a specialized marker's labels to `unknown` on every run, and the loss was only visible by diffing against the backup the run itself had just written.

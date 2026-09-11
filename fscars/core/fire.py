@@ -66,6 +66,9 @@ class FireRecord(BaseModel):
     project_context: str | None = None
     notes: str | None = None
     fscars_version: str = ""
+    # Files the scar recommended by name (empty for scars that do not point).
+    # Additive since 0.10.0; older records validate with the default.
+    recommended: list[str] = Field(default_factory=list)
 
 
 class Fire:
@@ -84,6 +87,7 @@ class Fire:
         tokens_added: int = 0,
         latency_ms: float | None = None,
         notes: str | None = None,
+        recommended: list[str] | None = None,
     ) -> None:
         self.scar_id = scar_id
         self.scar_name = scar_name
@@ -95,6 +99,7 @@ class Fire:
         self.tokens_added = tokens_added
         self.latency_ms = latency_ms
         self.notes = notes
+        self.recommended = list(recommended or [])
 
     def to_record(self) -> FireRecord:
         from fscars import __version__ as fscars_version
@@ -118,6 +123,7 @@ class Fire:
             project_context=None,
             notes=self.notes,
             fscars_version=fscars_version,
+            recommended=list(self.recommended),
         )
 
 

@@ -29,8 +29,29 @@ STARTER_SCARS = (
     "csv_encoding.py",
     "avoid_negative_framing.py",
     "subagent_coverage_report.py",
+    "recall_pointer.py",
     "_template.py",
 )
+
+# Seed for the recall-pointer index. The scar never fires while the file has
+# no entries, so scaffolding it is inert until the operator adds a line.
+INDEX_TEMPLATE = """\
+<!-- fscars recall index: one note per line. The recall-pointer scar names the
+     entries that share words with your prompt; it never loads their content.
+     Formats:
+     - [name](path/to/note.md) — one line saying what the note settles
+     - path/to/note.md — one line saying what the note settles
+-->
+"""
+
+
+def scaffold_index(store: StoreLayout) -> bool:
+    """Write the recall index template next to the store. Returns True if written."""
+    dest = store.root / "index.md"
+    if dest.exists():
+        return False
+    dest.write_text(INDEX_TEMPLATE, encoding="utf-8")
+    return True
 
 
 def _all_scar_filenames(source: Traversable) -> list[str]:
@@ -109,6 +130,8 @@ def run(
     fresh = not store.exists()
     store.initialize()
     scaffolded = [] if no_scars else scaffold_scars(store, include_all=all_scars)
+    if not no_scars:
+        scaffold_index(store)
 
     trust_hint = ""
     if adapter == "claude_code":
@@ -151,3 +174,7 @@ def run(
     typer.echo("")
     typer.echo("Next: run `fscar list` to see the active scars, edit or delete")
     typer.echo(f"      any under {store.scars_dir}, or copy `_template.py` to add one.")
+    if not no_scars:
+        typer.echo(f"      Add one line per note to {store.root / 'index.md'} and the")
+        typer.echo("      recall-pointer scar starts naming them; `fscar pointers` tells you")
+        typer.echo("      how often the agent then opened one.")

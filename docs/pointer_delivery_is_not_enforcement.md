@@ -1,0 +1,39 @@
+# Pointer delivery is not enforcement
+
+A scar that names a file delivers a pointer. Whether the agent then opens the file is a decision the model still makes, and whether it acts on what it read is a further one. fscars 0.10 measures the first of those decisions and filters the prompts on which it should never have been asked.
+
+The design comes from a five-month measurement of a memory recall hook running inside a working engineering practice: *Injected Recommendations Are Not Enforcement: A Blind Census of Pointer Relevance and Pointer Use in a Failure-Derived Constraint System* (Del Puerto, 2026, [doi:10.5281/zenodo.22709602](https://doi.org/10.5281/zenodo.22709602)). All 1,234 hash-verified firings of the hook were judged blind on one question, was any recommended pointer relevant, and a deterministic pass over session transcripts recorded whether any recommended file was read afterwards.
+
+## What the census found
+
+| Link in the chain | Measured | Value (human prompts) |
+| --- | --- | --- |
+| Trigger fired on a harness-written prompt | form: first characters of the prompt | 234 of 535 before the filter (43.7 %), 0 of 699 after |
+| Pointer delivered | mechanical | every firing |
+| Pointer relevant | blind judgment, single model, fixed-seed re-check κ 0.837 | 683 of 1,000 (68.3 %) |
+| Some recommended file read afterwards (post-filter window) | mechanical, lax | 123 of 471 relevant pointers (26.1 %) |
+| The relevant file itself read afterwards | mechanical | 111 of 471 (23.6 %) |
+| A recommended file read when the pointer was *not* relevant (control) | mechanical | 25 of 228 (11.0 %) |
+| Corrective action applied | not measured | no data |
+
+Reading was associated with the pointer being right (2.4 times the control rate), but three quarters of relevant pointers were followed by no read at all. The trigger is enforced; the reading is a decision.
+
+## What fscars does with it
+
+**Harness-written prompts are filtered before any scar runs.** A `UserPromptSubmit` whose prompt starts with `<task-notification>` or `<scheduled-task` was written by the harness (a background job notification, a scheduled task's output), not by a person. The engine consults no scar for it and logs nothing. The test is the first characters of the prompt after leading whitespace, so anyone holding a log can reproduce the count. Override the markers with `engine.run(..., automatic_prompt_prefixes=(...))`, or pass `None` to disable the filter.
+
+**A scar can declare what it pointed at.** `ScarOutput(recommended=("notes/a.md", ...))` records the names on the fire (`FireRecord.recommended`). The starter `recall_pointer.py` does this: it matches the operator's prompt against `.fscars/index.md`, one note per line, and injects the names of the closest entries. Names only; the content is never loaded by the scar.
+
+**Reads are logged.** Every `PostToolUse` of a read tool (`Read` in Claude Code) appends one line to `.fscars/logs/reads.jsonl`: timestamp, session, normalized path. This happens whether or not any scar matched.
+
+**`fscar pointers` joins the two.** Per scar, it reports how many fires carried pointers, how many were followed by a read of any recommended file later in the same session, the resulting rate over fires whose session has read events at all, and the files most often recommended and never opened. Fires from sessions with no read events are shown separately: "no signal" and "not read" are different facts, and only the second is a finding.
+
+## What the numbers mean and do not mean
+
+The read rate is *lax*: any recommended file counts, whichever of them it was. It bounds the loss between delivery and loading. It does not say whether the pointer was right, which is a judgment; the paper describes one way to make that judgment defensible (every row, one question, blind to outcome, with a fixed-seed consistency check). It does not say whether the correction was then applied; nobody has measured that link yet, and this package does not claim to.
+
+If the read rate for a scar is low and the pointers are right, the fix is on the mechanism, not on the wording: either inject the content itself instead of the name, or make the next step block until the file has been opened. A name in the context is information. Behaviour needs a constraint.
+
+## Adapter note
+
+The reads log keys on tool name `Read` with a `file_path` in `tool_input`, which is how Claude Code exposes file reads. Codex reads files through shell commands (`cat`, `sed`, `rg`) and `apply_patch`, so the Codex adapter does not yet produce read events; `fscar pointers` will show every Codex fire as "no read signal" until it does. See [codex_integration_plan.md](codex_integration_plan.md).

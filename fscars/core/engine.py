@@ -18,9 +18,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 
-from fscars.core.fire import Fire
+from fscars.core.fire import Fire, _session_id
 from fscars.core.log import log_fire
-from fscars.core.payload import HookEventType, HookPayload
+from fscars.core.payload import AUTOMATIC_PROMPT_PREFIXES, HookEventType, HookPayload
+from fscars.core.reads import READ_TOOL_NAMES, log_read
 from fscars.core.scar import FunctionalScar, ScarOutput
 
 
@@ -31,6 +32,8 @@ class EngineResult:
     output: ScarOutput
     fires: list[Fire] = field(default_factory=list)
     matched_scars: list[str] = field(default_factory=list)
+    # True when the payload was a harness-written prompt and no scar was consulted.
+    filtered_automatic_prompt: bool = False
 
     @property
     def exit_code(self) -> int:
@@ -151,11 +154,22 @@ def run(
     *,
     registry: ScarRegistry | None = None,
     log_root: Path | None = None,
+    automatic_prompt_prefixes: tuple[str, ...] | None = AUTOMATIC_PROMPT_PREFIXES,
 ) -> EngineResult:
     """Process a payload. Returns the combined output + the fires produced.
 
     All matching scars run. Outputs are concatenated; if any scar blocks,
     the combined output blocks.
+
+    A ``UserPromptSubmit`` whose prompt starts with one of
+    ``automatic_prompt_prefixes`` is written by the harness (a background
+    task notification, a scheduled task's output), not by a person. No scar
+    is consulted for it and nothing is logged: a scar that fires on those is
+    recommending to nobody. Pass ``None`` to disable the filter.
+
+    A ``PostToolUse`` of a read tool (see ``READ_TOOL_NAMES``) is appended to
+    ``reads.jsonl`` whether or not any scar matched: it is the signal
+    ``fscar pointers`` joins to fires that recommended files by name.
 
     The caller chooses the registry: the hook entrypoint passes the project's
     own ``.fscars/scars/`` (``ScarRegistry.load_from_dir``). When no registry is
@@ -164,6 +178,22 @@ def run(
     ``ScarRegistry.load_builtins()`` explicitly to run the shipped catalog.
     """
     registry = registry if registry is not None else ScarRegistry()
+
+    if automatic_prompt_prefixes and payload.is_automatic_prompt(automatic_prompt_prefixes):
+        return EngineResult(output=ScarOutput(), filtered_automatic_prompt=True)
+
+    if (
+        payload.event_type == HookEventType.POST_TOOL_USE
+        and payload.tool_name in READ_TOOL_NAMES
+        and payload.file_path
+    ):
+        # Same session fallback the fire record uses, so the join keys agree.
+        log_read(
+            session_id=payload.session_id or _session_id(payload.cwd),
+            file_path=payload.file_path,
+            root=log_root,
+        )
+
     candidates = registry.for_event(payload.event_type)
 
     fires: list[Fire] = []

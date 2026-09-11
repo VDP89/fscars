@@ -35,6 +35,14 @@ class HookEventType(str, Enum):
     NOTIFICATION = "Notification"
 
 
+# Prompts that begin with one of these markers were written by the harness,
+# not by a person: background task notifications and scheduled-task output
+# arrive on the same channel as the operator's prompts. In a five-month
+# production measurement (doi:10.5281/zenodo.22709602), 43.7 % of a recall
+# scar's firings landed on such prompts before this filter and 0 % after it.
+AUTOMATIC_PROMPT_PREFIXES: tuple[str, ...] = ("<task-notification>", "<scheduled-task")
+
+
 class HookPayload(BaseModel):
     """Normalized payload that Scars and the engine consume.
 
@@ -95,6 +103,21 @@ class HookPayload(BaseModel):
         if not c:
             return 0
         return c.count("\n") + 1
+
+    def is_automatic_prompt(self, prefixes: tuple[str, ...] | None = None) -> bool:
+        """True when this is a UserPromptSubmit whose prompt starts with a harness marker.
+
+        The test is a form, the first characters of the prompt after leading
+        whitespace, so anyone holding the log can reproduce it. A prompt that
+        merely *contains* a marker later in its body is not automatic: the
+        markers are only tested at the start.
+        """
+        if self.event_type != HookEventType.USER_PROMPT_SUBMIT:
+            return False
+        text = (self.prompt or "").lstrip()
+        if not text:
+            return False
+        return text.startswith(prefixes if prefixes is not None else AUTOMATIC_PROMPT_PREFIXES)
 
     # ----- Constructors ----------------------------------------------------
 

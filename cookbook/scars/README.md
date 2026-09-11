@@ -25,6 +25,7 @@ registry discovers them automatically when you call
 | `csv_encoding.py` | Requires explicit `encoding="utf-8"` in `pandas.read_csv` calls. |
 | `avoid_negative_framing.py` | Blocks "we don't do X" patterns in marketing copy. |
 | `subagent_coverage_report.py` | Reminds the operator to ask subagents for a coverage report. |
+| `recall_pointer.py` | Names the `.fscars/index.md` entries that share words with the prompt (`UserPromptSubmit`); sets `recommended` on the fire so `fscar pointers` can measure whether they were opened. |
 | `_template.py` | Copy-paste starting point. |
 
 ## Adding a new scar

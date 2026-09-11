@@ -13,6 +13,7 @@ from fscars.cli.commands import (
     init,
     list_cmd,
     log_cmd,
+    pointers,
     stats,
     validate,
 )
@@ -29,6 +30,7 @@ app.command("init", help="Wire fscars into the current project.")(init.run)
 app.command("list", help="Show active scars.")(list_cmd.run)
 app.command("log", help="Show recent fires.")(log_cmd.run)
 app.command("stats", help="Compute persistence metrics from fires.jsonl.")(stats.run)
+app.command("pointers", help="Pointer delivery vs pointer read, per scar.")(pointers.run)
 app.command("disable", help="Disable a scar without deleting it.")(disable.run)
 app.command("doctor", help="Diagnose installation and hook wiring.")(doctor.run)
 app.command("validate", help="Run Capa 4 rules over opportunities.")(validate.run)

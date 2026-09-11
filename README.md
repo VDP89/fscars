@@ -25,7 +25,7 @@
   </p>
 </div>
 
-> Status: **alpha (v0.9.0)**. Install with `pip install fscars`. Core engine, Claude Code and Codex adapters, 5 starter scars scaffolded by `fscar init`, and the validation layers (`fscars.validation`) — a three-tier loop for turning observations into auditable outcomes — are working. The Codex adapter registers all ten native hook events, three of which can block: `PreToolUse`, `PermissionRequest` and `SubagentStop`. `PreToolUse` intercepts the surfaces Codex exposes to it (`Bash` / `apply_patch` / MCP), which makes it a guardrail, not a complete boundary. Read [CHANGELOG.md](CHANGELOG.md) for the current state.
+> Status: **alpha (v0.10.0)**. Install with `pip install fscars`. Core engine, Claude Code and Codex adapters, 6 starter scars scaffolded by `fscar init`, and the validation layers (`fscars.validation`) — a three-tier loop for turning observations into auditable outcomes — are working. The Codex adapter registers all ten native hook events, three of which can block: `PreToolUse`, `PermissionRequest` and `SubagentStop`. `PreToolUse` intercepts the surfaces Codex exposes to it (`Bash` / `apply_patch` / MCP), which makes it a guardrail, not a complete boundary. Read [CHANGELOG.md](CHANGELOG.md) for the current state.
 
 ---
 
@@ -60,12 +60,12 @@ This repository is the first installable implementation of those invariants.
 ```bash
 pip install fscars            # latest release on PyPI
 cd your-project
-fscar init                    # creates .fscars/, scaffolds 5 starter scars, wires Claude Code
+fscar init                    # creates .fscars/, scaffolds 6 starter scars, wires Claude Code
 fscar init --adapter codex    # same, but registers native Codex hooks (.codex/hooks.json)
-fscar list                    # the 5 starters, now live under .fscars/scars/
+fscar list                    # the 6 starters, now live under .fscars/scars/
 ```
 
-`fscar init` copies the starter scars into `.fscars/scars/` in your project. They are yours to edit or delete — the hook entrypoint loads that directory at runtime, so a fresh `pip install` fires on the first oversized write.
+`fscar init` copies the starter scars into `.fscars/scars/` in your project. They are yours to edit or delete — the hook entrypoint loads that directory at runtime, so a fresh `pip install` fires on the first oversized write. It also seeds `.fscars/index.md`, one note per line, for the `recall-pointer` starter: add a line and the next prompt that shares words with it gets the note's *name* injected, never its content.
 
 Three quick wins to try right away:
 
@@ -80,7 +80,7 @@ fscar list | grep csv-encoding
 fscar list | grep avoid-negative-framing
 ```
 
-Once installed, every Claude Code tool call passes through the engine. When a scar matches, the engine emits an `additionalContext` reminder (or blocks the call when the scar is severity `block`) and writes one JSON line to `.fscars/logs/fires.jsonl`.
+Once installed, every Claude Code tool call passes through the engine. When a scar matches, the engine emits an `additionalContext` reminder (or blocks the call when the scar is severity `block`) and writes one JSON line to `.fscars/logs/fires.jsonl`. Prompts written by the harness itself (`<task-notification>`, `<scheduled-task`) never reach a scar. Every `Read` is logged to `.fscars/logs/reads.jsonl`, and `fscar pointers` reports how often a file a scar named was then actually opened — the measured gap this release exists for, see [docs/pointer_delivery_is_not_enforcement.md](docs/pointer_delivery_is_not_enforcement.md).
 
 ---
 
@@ -92,6 +92,7 @@ Once installed, every Claude Code tool call passes through the engine. When a sc
 | `fscar list` | Show registered scars + fire counts |
 | `fscar log [-n N]` | Show the most recent fires (filter by `--scar`, `--session`) |
 | `fscar stats` | Compute fire counts, latency p50/p99, tokens added |
+| `fscar pointers` | Per scar: fires that named files vs. fires followed by a read of one of them |
 | `fscar disable <scar_id>` | Disable without deleting (use `--enable` to restore) |
 | `fscar doctor` | Diagnose installation and hook wiring |
 | `fscar validate` | Run Capa 4 deterministic rules over observed opportunities |
@@ -132,7 +133,7 @@ The engine reads stdin, parses through the right adapter, dispatches to every ma
 
 ## Cookbook
 
-`fscar init` scaffolds the first five of these into `.fscars/scars/`; the table below is the full catalog shipped in the `cookbook` package. Use `fscar init --all` to scaffold every scar (including `import_aware_imports.py`), or `fscar init --no-scars` to wire the hook without copying any:
+`fscar init` scaffolds the first six of these into `.fscars/scars/`; the table below is the full catalog shipped in the `cookbook` package. Use `fscar init --all` to scaffold every scar (including `import_aware_imports.py`), or `fscar init --no-scars` to wire the hook without copying any:
 
 | File | What it does |
 | --- | --- |
@@ -141,6 +142,7 @@ The engine reads stdin, parses through the right adapter, dispatches to every ma
 | `csv_encoding.py` | Requires explicit `encoding="utf-8"` in `pandas.read_csv` |
 | `avoid_negative_framing.py` | Blocks "we don't do X" patterns in marketing copy |
 | `subagent_coverage_report.py` | Reminds the operator to ask subagents for a coverage report |
+| `recall_pointer.py` | Names the `.fscars/index.md` entries that share words with the prompt; records them so `fscar pointers` can tell whether they were opened |
 | `import_aware_imports.py` | AST-based detection of writes that import a watched package — see [cookbook_import_aware.md](docs/cookbook_import_aware.md) |
 | `_template.py` | Copy-paste starting point for new scars |
 
@@ -201,6 +203,8 @@ The core engine is platform-agnostic. Each adapter is a small glue layer (~300 L
 Functional Scars is the reference implementation of the framework described in [*Lucy Syndrome in LLM Agents: A Practitioner Framework for Cross-Session Correction Persistence*](https://doi.org/10.5281/zenodo.19555971) (Del Puerto, 2026). The paper analyzes 163 findings from 17 production session logs, identifies 5 persistence invariants, and proposes a 3-layer implementation model.
 
 If you want the why, read the paper. If you want the how, you are in the right place.
+
+The second paper, [*Injected Recommendations Are Not Enforcement: A Blind Census of Pointer Relevance and Pointer Use in a Failure-Derived Constraint System*](https://doi.org/10.5281/zenodo.22709602) (Del Puerto, September 2026), measures the highest-volume scar of that production system link by link: 1,234 firings judged blind, 68.3 % with a relevant pointer, the relevant file opened after 23.6 % of them, 43.7 % of pre-filter firings on prompts no human wrote. The automatic-prompt filter, `ScarOutput.recommended`, the reads log and `fscar pointers` are that paper's findings turned into code; [docs/pointer_delivery_is_not_enforcement.md](docs/pointer_delivery_is_not_enforcement.md) has the table.
 
 The first derivative essay [*From Memory to Scar*](https://victordelpuerto.com/posts/from-memory-to-scar/) (May 2026) extends the four-layer progression with Anthropic's Managed Agents Memory beta as a working example of Layer 3 industrialized.
 
