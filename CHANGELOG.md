@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   payload `cwd`, normalizes them with the same function as pointer joins, and
   appends one `reads.jsonl` event per file. Native payload candidates must also
   still be regular, readable files. The original tool name and raw command stay
-  intact for tool-scoped scars.
+  intact for tool-scoped scars. `run_hook` pins both fire and read logs to the
+  project resolved from the hook payload, independent of the launcher's working
+  directory.
 - **Codex automatic-prompt defaults.** Codex adds the source-verified
   `<subagent_notification>` user-fragment marker to the engine's existing
   task/scheduled markers. `run_hook` now uses the active adapter's defaults;

@@ -263,7 +263,11 @@ def test_run_hook_codex_apply_patch_emits_native_shape(monkeypatch, tmp_path, ca
 
 
 def test_run_hook_codex_post_bash_logs_read_end_to_end(monkeypatch, tmp_path, capsys):
-    notes = tmp_path / "notes"
+    project = tmp_path / "project"
+    launcher = tmp_path / "launcher"
+    project.mkdir()
+    launcher.mkdir()
+    notes = project / "notes"
     notes.mkdir()
     (notes / "a.md").write_text("hello", encoding="utf-8")
     payload = {
@@ -271,20 +275,21 @@ def test_run_hook_codex_post_bash_logs_read_end_to_end(monkeypatch, tmp_path, ca
         "tool_name": "Bash",
         "tool_input": {"command": "cat notes/a.md"},
         "tool_response": "hello\n",
-        "cwd": str(tmp_path),
+        "cwd": str(project),
         "session_id": "read-session",
     }
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.chdir(launcher)
 
     code = run_hook.main(["--adapter", "codex"])
 
     assert code == 0
     assert capsys.readouterr().out == "{}"
-    rows = read_reads(root=tmp_path / ".fscars")
+    rows = read_reads(root=project / ".fscars")
     assert len(rows) == 1
     assert rows[0]["file_path"].endswith("/notes/a.md")
     assert rows[0]["session_id"] == "read-session"
+    assert not (launcher / ".fscars").exists()
 
 
 def test_run_hook_emits_utf8_even_when_stdout_defaults_to_cp1252(monkeypatch, tmp_path):

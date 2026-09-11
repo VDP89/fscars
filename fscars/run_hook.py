@@ -125,10 +125,12 @@ def main(argv: list[str] | None = None) -> int:
     # the packaged cookbook catalog: scars are per-project and opt-in, and this
     # works in a plain `pip install` where `cookbook` is not importable.
     project_root = Path(payload.cwd) if payload.cwd else Path.cwd()
-    registry = ScarRegistry.load_from_dir(default_store(project_root).scars_dir)
+    store = default_store(project_root)
+    registry = ScarRegistry.load_from_dir(store.scars_dir)
     result = engine.run(
         payload,
         registry=registry,
+        log_root=store.root,
         automatic_prompt_prefixes=_automatic_prompt_prefixes(adapter),
         adapter=adapter,
     )
