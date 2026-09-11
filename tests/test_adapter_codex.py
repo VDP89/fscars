@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fscars.adapters.codex import CodexAdapter
+from fscars.adapters.codex import CODEX_AUTOMATIC_PROMPT_PREFIXES, CodexAdapter
 from fscars.core.payload import HookEventType, HookPayload
 from fscars.core.scar import ScarOutput
 
@@ -33,6 +33,41 @@ def test_parse_pre_tool_use_alias():
     assert payload.tool_name == "Write"
     assert payload.file_path == "src/main.py"
     assert payload.session_id == "abc"
+
+
+def test_parse_user_prompt_submit_uses_official_prompt_field():
+    """Codex Hooks documents `prompt` as the UserPromptSubmit text field.
+
+    Source: https://learn.chatgpt.com/docs/hooks#userpromptsubmit
+    """
+    payload = CodexAdapter().parse_stdin(
+        {
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "review the adapter",
+            "cwd": "/repo",
+            "session_id": "s",
+        }
+    )
+    assert payload is not None
+    assert payload.prompt == "review the adapter"
+
+
+def test_codex_automatic_prefixes_add_only_the_verified_codex_marker():
+    """Codex renders subagent completion as a user-role marked fragment.
+
+    Source: https://github.com/openai/codex/blob/main/
+    codex-rs/core/src/context/subagent_notification.rs
+
+    Resume is a SessionStart source in the official hook contract, not a
+    UserPromptSubmit prefix. A captured Codex Desktop automation transcript
+    used an unmarked `Automation: ...` prompt, which is intentionally not
+    classified from that generic text.
+    """
+    assert CODEX_AUTOMATIC_PROMPT_PREFIXES == (
+        "<task-notification>",
+        "<scheduled-task",
+        "<subagent_notification>",
+    )
 
 
 def test_parse_official_bash_payload():

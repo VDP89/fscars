@@ -1,0 +1,146 @@
+"""Conservative Codex shell-read recognition and reads-log bridge."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from fscars.adapters.codex import CodexAdapter
+from fscars.core import engine
+from fscars.core.engine import ScarRegistry
+from fscars.core.payload import HookEventType, HookPayload
+from fscars.core.reads import read_reads
+
+POSIX_CWD = "/repo"
+WINDOWS_CWD = "D:\\repo"
+
+
+def _shell_payload(
+    command: Any,
+    *,
+    cwd: str = POSIX_CWD,
+    tool_name: str = "Bash",
+    event_type: HookEventType = HookEventType.POST_TOOL_USE,
+) -> HookPayload:
+    return HookPayload(
+        event_type=event_type,
+        tool_name=tool_name,
+        tool_input={"command": command},
+        cwd=cwd,
+        session_id="s",
+    )
+
+
+READ_COMMAND_CASES = [
+    ("cat notes/a.md", POSIX_CWD, "Bash", ["/repo/notes/a.md"]),
+    ("cat -n notes/a.md", POSIX_CWD, "Bash", ["/repo/notes/a.md"]),
+    ("cat -nE a.md b.md", POSIX_CWD, "Bash", ["/repo/a.md", "/repo/b.md"]),
+    ('cat "notes/a b.md"', POSIX_CWD, "Bash", ["/repo/notes/a b.md"]),
+    ("/bin/cat ./a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ('cat "C:\\Work Area\\A.md"', POSIX_CWD, "Bash", ["c:/work area/a.md"]),
+    ("sed -n '1,20p' notes/a.md", POSIX_CWD, "Bash", ["/repo/notes/a.md"]),
+    ("sed --quiet -e '1p' a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("head a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("head -n 5 a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("head -n5 a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("tail -20 a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("tail --lines=10 a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("less a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("rg needle a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ('rg -n -F "two words" "a b.md"', POSIX_CWD, "Bash", ["/repo/a b.md"]),
+    ("rg -e needle a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("grep needle a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("grep -n -A 2 needle a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("cat a.md | tee b.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("cat a.md | rg needle b.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("cat a.md", POSIX_CWD, "shell", ["/repo/a.md"]),
+    ("cat a.md", POSIX_CWD, "exec_command", ["/repo/a.md"]),
+    (
+        "Get-Content -Raw -LiteralPath 'docs\\a b.md'",
+        WINDOWS_CWD,
+        "Bash",
+        ["d:/repo/docs/a b.md"],
+    ),
+    ("gc -Tail 5 -Path a.md", WINDOWS_CWD, "Bash", ["d:/repo/a.md"]),
+    ("echo x > a.md", POSIX_CWD, "Bash", []),
+    ("cat a.md > b.md", POSIX_CWD, "Bash", []),
+    ("tee b.md", POSIX_CWD, "Bash", []),
+    ('python -c "open(\'a.md\').read()"', POSIX_CWD, "Bash", []),
+    ("rg needle", POSIX_CWD, "Bash", []),
+    ("rg needle a.md b.md", POSIX_CWD, "Bash", []),
+    ("rg --files", POSIX_CWD, "Bash", []),
+    ("grep -r needle docs", POSIX_CWD, "Bash", []),
+    ("sed -i 's/a/b/' a.md", POSIX_CWD, "Bash", []),
+    ("sed '1,20p' a.md", POSIX_CWD, "Bash", []),
+    ("sed -n '1,20d' a.md", POSIX_CWD, "Bash", []),
+    ("cat *.md", POSIX_CWD, "Bash", []),
+    ("cat $FILE", POSIX_CWD, "Bash", []),
+    ('cat "unterminated', POSIX_CWD, "Bash", []),
+    ("bash -lc 'cat a.md'", POSIX_CWD, "Bash", []),
+    ("Get-Content a.md", POSIX_CWD, "Bash", []),
+    ("echo x | cat a.md", POSIX_CWD, "Bash", []),
+    ("cat a.md; echo done", POSIX_CWD, "Bash", []),
+    ("cat a.md && echo done", POSIX_CWD, "Bash", []),
+    ("cat a.md", "", "Bash", []),
+    ("cat a.md", POSIX_CWD, "apply_patch", []),
+]
+
+
+@pytest.mark.parametrize(("command", "cwd", "tool_name", "expected"), READ_COMMAND_CASES)
+def test_codex_read_paths_table(
+    command: str, cwd: str, tool_name: str, expected: list[str]
+):
+    """The whitelist is based on the canonical Bash hook input contract.
+
+    Source: https://learn.chatgpt.com/docs/hooks#tool-coverage documents both
+    shell and unified exec as `Bash`, with the command in `tool_input.command`.
+    """
+    assert CodexAdapter().read_paths(
+        _shell_payload(command, cwd=cwd, tool_name=tool_name)
+    ) == expected
+
+
+@pytest.mark.parametrize("command", [None, 7, [], {}, ""])
+def test_codex_read_paths_non_string_or_empty_command_is_safe(command: Any):
+    assert CodexAdapter().read_paths(_shell_payload(command)) == []
+
+
+def test_codex_read_paths_pre_tool_use_is_not_a_completed_read():
+    payload = _shell_payload("cat a.md", event_type=HookEventType.PRE_TOOL_USE)
+    assert CodexAdapter().read_paths(payload) == []
+
+
+def test_engine_logs_each_codex_shell_read_without_renaming_tool(tmp_path: Path):
+    payload = _shell_payload("cat a.md b.md", cwd=str(tmp_path))
+    store = tmp_path / ".fscars"
+    result = engine.run(
+        payload,
+        registry=ScarRegistry(),
+        log_root=store,
+        adapter=CodexAdapter(),
+    )
+    assert result.fires == []
+    assert payload.tool_name == "Bash"
+    assert [row["file_path"] for row in read_reads(root=store)] == [
+        f"{str(tmp_path).replace(chr(92), '/').lower()}/a.md",
+        f"{str(tmp_path).replace(chr(92), '/').lower()}/b.md",
+    ]
+
+
+def test_engine_swallows_adapter_read_path_failure(tmp_path: Path, monkeypatch):
+    adapter = CodexAdapter()
+
+    def fail(_payload: HookPayload) -> list[str]:
+        raise RuntimeError("telemetry failed")
+
+    monkeypatch.setattr(adapter, "read_paths", fail)
+    result = engine.run(
+        _shell_payload("cat a.md", cwd=str(tmp_path)),
+        registry=ScarRegistry(),
+        log_root=tmp_path / ".fscars",
+        adapter=adapter,
+    )
+    assert result.exit_code == 0
+    assert read_reads(root=tmp_path / ".fscars") == []

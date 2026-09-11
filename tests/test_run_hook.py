@@ -6,8 +6,12 @@ import io
 import json
 import sys
 
+import pytest
+
 from fscars import run_hook
+from fscars.adapters.codex import CODEX_AUTOMATIC_PROMPT_PREFIXES, CodexAdapter
 from fscars.cli.commands.init import scaffold_scars
+from fscars.core.log import read_fires
 from fscars.core.store import default_store
 
 
@@ -28,6 +32,63 @@ def test_run_hook_with_unknown_event_emits_empty(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert code == 0
     assert captured.out == "{}"
+
+
+@pytest.mark.parametrize("marker", CODEX_AUTOMATIC_PROMPT_PREFIXES)
+def test_run_hook_codex_filters_each_adapter_marker(
+    marker, monkeypatch, tmp_path, capsys
+):
+    """Codex automatic prompts stay silent and never create fire records.
+
+    Shared task/schedule markers are the v0.10 census defaults
+    (doi:10.5281/zenodo.22709602). The Codex-specific marker comes from the
+    official Codex source:
+    https://github.com/openai/codex/blob/main/
+    codex-rs/core/src/context/subagent_notification.rs
+
+    The payload field is documented at:
+    https://learn.chatgpt.com/docs/hooks#userpromptsubmit
+    """
+    observed = []
+    real_run = run_hook.engine.run
+
+    def capture_result(*args, **kwargs):
+        result = real_run(*args, **kwargs)
+        observed.append(result)
+        return result
+
+    monkeypatch.setattr(run_hook.engine, "run", capture_result)
+    monkeypatch.setattr(
+        "sys.stdin",
+        io.StringIO(
+            json.dumps(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "prompt": f"{marker} generated turn",
+                    "cwd": str(tmp_path),
+                    "session_id": "automatic",
+                }
+            )
+        ),
+    )
+    monkeypatch.chdir(tmp_path)
+
+    code = run_hook.main(["--adapter", "codex"])
+
+    assert code == 0
+    assert capsys.readouterr().out == "{}"
+    assert len(observed) == 1 and observed[0].filtered_automatic_prompt is True
+    assert read_fires(root=tmp_path / ".fscars") == []
+
+
+def test_run_hook_environment_prefix_override_wins_over_codex_defaults(monkeypatch):
+    adapter = CodexAdapter()
+    monkeypatch.delenv("FSCARS_AUTOMATIC_PROMPT_PREFIXES", raising=False)
+    assert run_hook._automatic_prompt_prefixes(adapter) == CODEX_AUTOMATIC_PROMPT_PREFIXES
+    monkeypatch.setenv("FSCARS_AUTOMATIC_PROMPT_PREFIXES", "<only-this>")
+    assert run_hook._automatic_prompt_prefixes(adapter) == ("<only-this>",)
+    monkeypatch.setenv("FSCARS_AUTOMATIC_PROMPT_PREFIXES", "")
+    assert run_hook._automatic_prompt_prefixes(adapter) is None
 
 
 def test_run_hook_with_pre_tool_use_invokes_engine(monkeypatch, tmp_path, capsys):

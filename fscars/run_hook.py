@@ -62,15 +62,20 @@ def _force_utf8_io() -> None:
                 reconfigure(encoding="utf-8")
 
 
-def _automatic_prompt_prefixes() -> tuple[str, ...] | None:
+def _automatic_prompt_prefixes(adapter: Adapter | None = None) -> tuple[str, ...] | None:
     """Markers that make a UserPromptSubmit a harness-written prompt.
 
     ``FSCARS_AUTOMATIC_PROMPT_PREFIXES`` overrides the default, comma-separated;
-    set it to an empty string to disable the filter. Unset means the default.
+    set it to an empty string to disable the filter. Unset means the active
+    adapter's defaults (or the engine defaults when no adapter is supplied).
     """
     raw = os.environ.get("FSCARS_AUTOMATIC_PROMPT_PREFIXES")
     if raw is None:
-        return AUTOMATIC_PROMPT_PREFIXES
+        return (
+            adapter.automatic_prompt_prefixes
+            if adapter is not None
+            else AUTOMATIC_PROMPT_PREFIXES
+        )
     prefixes = tuple(p.strip() for p in raw.split(",") if p.strip())
     return prefixes or None
 
@@ -122,7 +127,10 @@ def main(argv: list[str] | None = None) -> int:
     project_root = Path(payload.cwd) if payload.cwd else Path.cwd()
     registry = ScarRegistry.load_from_dir(default_store(project_root).scars_dir)
     result = engine.run(
-        payload, registry=registry, automatic_prompt_prefixes=_automatic_prompt_prefixes()
+        payload,
+        registry=registry,
+        automatic_prompt_prefixes=_automatic_prompt_prefixes(adapter),
+        adapter=adapter,
     )
     sys.stdout.write(adapter.emit_output(result.output, payload))
 
