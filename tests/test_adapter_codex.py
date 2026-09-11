@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from fscars.adapters.codex import CODEX_AUTOMATIC_PROMPT_PREFIXES, CodexAdapter
 from fscars.core.payload import HookEventType, HookPayload
 from fscars.core.scar import ScarOutput
@@ -38,7 +40,7 @@ def test_parse_pre_tool_use_alias():
 def test_parse_user_prompt_submit_uses_official_prompt_field():
     """Codex Hooks documents `prompt` as the UserPromptSubmit text field.
 
-    Source: https://learn.chatgpt.com/docs/hooks#userpromptsubmit
+    Source: https://developers.openai.com/codex/hooks
     """
     payload = CodexAdapter().parse_stdin(
         {
@@ -52,13 +54,14 @@ def test_parse_user_prompt_submit_uses_official_prompt_field():
     assert payload.prompt == "review the adapter"
 
 
-def test_codex_automatic_prefixes_add_only_the_verified_codex_marker():
-    """Codex renders subagent completion as a user-role marked fragment.
+def test_codex_automatic_prefixes_add_only_the_source_present_codex_marker():
+    """The marker is present in source; hook delivery remains unverified.
 
     Source: https://github.com/openai/codex/blob/main/
     codex-rs/core/src/context/subagent_notification.rs
 
-    Resume is a SessionStart source in the official hook contract, not a
+    Keeping it is harmless if it never reaches UserPromptSubmit. Resume is a
+    SessionStart source in the official hook contract, not a
     UserPromptSubmit prefix. A captured Codex Desktop automation transcript
     used an unmarked `Automation: ...` prompt, which is intentionally not
     classified from that generic text.
@@ -199,6 +202,20 @@ def test_parse_unknown_event_returns_none():
 
 def test_parse_non_dict_returns_none():
     assert CodexAdapter().parse_stdin(None) is None  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("tool_name", [["apply_patch"], {"name": "apply_patch"}, 7])
+def test_parse_malformed_tool_name_never_raises(tool_name):
+    assert (
+        CodexAdapter().parse_stdin(
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": tool_name,
+                "tool_input": {"command": "cat a.md"},
+            }
+        )
+        is None
+    )
 
 
 # ----------------------------------------------------------------------

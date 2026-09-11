@@ -191,15 +191,22 @@ def run(
 
     if payload.event_type == HookEventType.POST_TOOL_USE:
         try:
-            read_paths = (
+            candidate_paths = (
                 adapter.read_paths(payload)
                 if adapter is not None
                 else [payload.file_path]
                 if payload.tool_name in READ_TOOL_NAMES and payload.file_path
                 else []
             )
+            if isinstance(candidate_paths, str):
+                candidate_paths = []
+            read_paths = [
+                path
+                for path in list(candidate_paths or [])
+                if isinstance(path, str)
+            ]
         except Exception:
-            # Adapter parsing is telemetry only and must never break the host.
+            # Adapter parsing/iteration is telemetry only and must never break the host.
             read_paths = []
         for file_path in read_paths:
             # Same session fallback the fire record uses, so the join keys agree.

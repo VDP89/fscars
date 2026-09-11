@@ -35,6 +35,24 @@ def test_run_hook_with_unknown_event_emits_empty(monkeypatch, capsys):
     assert captured.out == "{}"
 
 
+def test_run_hook_with_malformed_tool_name_exits_clean(monkeypatch, capsys):
+    monkeypatch.setattr(
+        "sys.stdin",
+        io.StringIO(
+            json.dumps(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": ["apply_patch"],
+                    "tool_input": {"command": "*** Begin Patch"},
+                }
+            )
+        ),
+    )
+    code = run_hook.main(["--adapter", "codex"])
+    assert code == 0
+    assert capsys.readouterr().out == "{}"
+
+
 @pytest.mark.parametrize("marker", CODEX_AUTOMATIC_PROMPT_PREFIXES)
 def test_run_hook_codex_filters_each_adapter_marker(
     marker, monkeypatch, tmp_path, capsys
@@ -42,13 +60,14 @@ def test_run_hook_codex_filters_each_adapter_marker(
     """Codex automatic prompts stay silent and never create fire records.
 
     Shared task/schedule markers are the v0.10 census defaults
-    (doi:10.5281/zenodo.22709602). The Codex-specific marker comes from the
-    official Codex source:
+    (doi:10.5281/zenodo.22709602). The Codex-specific marker is present in
+    source; whether it reaches this hook is unverified and filtering it is
+    harmless if it does not:
     https://github.com/openai/codex/blob/main/
     codex-rs/core/src/context/subagent_notification.rs
 
     The payload field is documented at:
-    https://learn.chatgpt.com/docs/hooks#userpromptsubmit
+    https://developers.openai.com/codex/hooks
     """
     observed = []
     real_run = run_hook.engine.run
