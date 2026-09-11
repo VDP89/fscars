@@ -19,10 +19,10 @@ The census release. A five-month blind measurement of the recall scar this packa
 
 ### Added
 
-- **Automatic-prompt filter in the engine.** A `UserPromptSubmit` whose prompt starts with `<task-notification>` or `<scheduled-task` (`AUTOMATIC_PROMPT_PREFIXES`) is a harness-written prompt: no scar is consulted and nothing is logged. `HookPayload.is_automatic_prompt()` tests the first characters after leading whitespace only, so the count is a form anyone with the log can reproduce. `engine.run(..., automatic_prompt_prefixes=...)` overrides the markers; `None` disables the filter. `EngineResult.filtered_automatic_prompt` says when it applied.
+- **Automatic-prompt filter in the engine.** A `UserPromptSubmit` whose prompt starts with `<task-notification>` or `<scheduled-task` (`AUTOMATIC_PROMPT_PREFIXES`) is a harness-written prompt: no scar is consulted and nothing is logged. `HookPayload.is_automatic_prompt()` tests the first characters after leading whitespace only, so the count is a form anyone with the log can reproduce. `engine.run(..., automatic_prompt_prefixes=...)` overrides the markers in code; the hook entrypoint reads `FSCARS_AUTOMATIC_PROMPT_PREFIXES` (comma-separated, empty string disables). `EngineResult.filtered_automatic_prompt` says when it applied.
 - **`ScarOutput.recommended` and `FireRecord.recommended`.** A scar that points the agent at files by name declares them; the fire carries them. Additive field, older records validate with an empty list.
 - **Reads log.** Every `PostToolUse` of a read tool (`READ_TOOL_NAMES`, currently Claude Code's `Read`) appends `{timestamp, session_id, file_path}` to `.fscars/logs/reads.jsonl`, whether or not a scar matched. Same session key as the fire record, so the two join.
-- **`fscar pointers`.** Per scar: fires that carried pointers, fires followed by a read of any recommended file later in the same session (lax), the read rate over fires whose session has read events, fires with no read signal at all, and the files most often recommended and never opened. `fscars.core.reads.pointer_stats` is the library form.
+- **`fscar pointers`.** Per scar: fires that carried pointers, fires followed by a read of any recommended file later in the same session (lax; one read credits every earlier fire of the session that named the file), the read rate over fires whose session has read events, fires with no read signal at all, and the files most often recommended and never opened (counted only where a read signal exists). Fires whose output never reached the agent are skipped. `fscars.core.reads.pointer_stats` is the library form and `PointerStats.read_rate` is the same number the table prints.
 - **Starter `recall_pointer.py`.** Matches the operator's prompt against `.fscars/index.md` (one note per line, markdown link or bare path first) by shared words, injects the names of the top three entries with at least two shared words, records them as `recommended`. Inert until the index has an entry. `fscar init` now scaffolds it and seeds a commented `index.md`.
 - **`docs/pointer_delivery_is_not_enforcement.md`** with the census table and what the read rate does and does not mean.
 
@@ -272,6 +272,7 @@ Initial alpha. Bootstrapped during a single session at DG Ingenieria SRL.
 - Engine swallows scar exceptions for the same reason — a buggy scar in the
   registry does not crash the dispatch.
 
-[Unreleased]: https://github.com/Vdp89/fscars/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Vdp89/fscars/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Vdp89/fscars/releases/tag/v0.10.0
 [0.2.0]: https://github.com/Vdp89/fscars/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Vdp89/fscars/releases/tag/v0.1.0

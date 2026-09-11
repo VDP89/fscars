@@ -7,27 +7,34 @@ index of one-line notes and injects the *names* of the closest files. It
 never injects their content: a name is a pointer, and whether the agent
 opens the file is a separate event that `fscar pointers` measures.
 
-Index format (`.fscars/index.md`, one note per line; anything else ignored):
+Index format (`.fscars/index.md`, one note per line; anything else ignored,
+including `<!-- ... -->` comment blocks spanning several lines):
 
     - [project-x](notes/project_x.md) — client X, retaining wall, cost report due Friday
     - notes/csv_encoding.md — pandas.read_csv needs encoding="utf-8" on this dataset
 
 The scar scores each line by the words it shares with the prompt (four or
-more letters, case-insensitive) and recommends the top ``top_k`` lines that
-share at least ``min_overlap`` words. With no index file it never fires.
+more letters, case- and accent-insensitive) and recommends the top ``top_k``
+lines that share at least ``min_overlap`` words. With no index file, or an
+index with no entries, it never fires.
+
+The first 60 characters of the matching prompt are stored on the fire as
+``trigger_match``, in the local ``fires.jsonl``; override ``trigger_match``
+if that is more than the log should hold.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 
 from fscars.core.fire import Severity
 from fscars.core.payload import HookEventType, HookPayload
 from fscars.core.scar import FunctionalScar, ScarOutput
 
-_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
-_WORD_RE = re.compile(r"[a-z0-9][a-z0-9_\-]{3,}")
+_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+_WORD_RE = re.compile(r"[^\W_][\w\-]{3,}", re.UNICODE)
 _STOP = frozenset(
     {
         "this", "that", "with", "from", "have", "what", "when", "which", "there",
@@ -39,24 +46,53 @@ _STOP = frozenset(
 )
 
 
+def _fold(text: str) -> str:
+    """Lowercase and strip diacritics so `diseño` and `diseno` meet."""
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
 def _words(text: str) -> set[str]:
-    return {w for w in _WORD_RE.findall(text.lower()) if w not in _STOP}
+    return {w for w in _WORD_RE.findall(_fold(text)) if w not in _STOP}
 
 
 def _parse_index(text: str) -> list[tuple[str, set[str]]]:
-    """(file, words) per index line. A line names a file via a markdown link
-    or as its first token; lines without a recognizable file are skipped."""
+    """(file, words) per index line.
+
+    A line names a file via a markdown link or as its first token; lines
+    without a recognizable file are skipped, as is everything inside an HTML
+    comment block, whether it opens and closes on one line or spans many.
+    """
     entries: list[tuple[str, set[str]]] = []
+    in_comment = False
     for raw in text.splitlines():
-        line = raw.strip().lstrip("-*").strip()
-        if not line or line.startswith("#") or line.startswith("<!--"):
+        line = raw
+        if in_comment:
+            end = line.find("-->")
+            if end < 0:
+                continue
+            line = line[end + 3 :]
+            in_comment = False
+        while "<!--" in line:
+            start = line.find("<!--")
+            end = line.find("-->", start + 4)
+            if end < 0:
+                line = line[:start]
+                in_comment = True
+                break
+            line = line[:start] + line[end + 3 :]
+        line = line.strip().lstrip("-*").strip()
+        if not line or line.startswith("#"):
             continue
         m = _LINK_RE.search(line)
         if m:
             target = m.group(1)
         else:
+            # bare path first: needs a file extension made of letters/digits
+            # that is not a plain number (`v1.2` is a version, not a file)
             head = line.split()[0]
-            if "." not in head or head.endswith("."):
+            stem, dot, ext = head.rpartition(".")
+            if not dot or not stem or not ext.isalnum() or ext.isdigit():
                 continue
             target = head
         entries.append((target, _words(line)))
@@ -78,11 +114,26 @@ class RecallPointerScar(FunctionalScar):
     top_k = 3
     min_overlap = 2
 
+    def __init__(self) -> None:
+        # `matches` and `build_output` run back to back on the same payload;
+        # the index is read once and the ranking reused.
+        self._last: tuple[tuple[int, str, str], list[str]] | None = None
+
     def _index_path(self, payload: HookPayload) -> Path:
         base = Path(payload.cwd) if payload.cwd else Path.cwd()
         return base / self.index_file
 
     def _candidates(self, payload: HookPayload) -> list[str]:
+        # `id()` alone is not a key: a freed payload's id is reused by the next
+        # one, so the prompt and cwd are part of it.
+        key = (id(payload), payload.prompt or "", payload.cwd or "")
+        if self._last is not None and self._last[0] == key:
+            return self._last[1]
+        result = self._rank(payload)
+        self._last = (key, result)
+        return result
+
+    def _rank(self, payload: HookPayload) -> list[str]:
         path = self._index_path(payload)
         if not path.is_file():
             return []
@@ -91,7 +142,7 @@ class RecallPointerScar(FunctionalScar):
         except OSError:
             return []
         prompt_words = _words(payload.prompt or "")
-        if not prompt_words:
+        if not prompt_words or not entries:
             return []
         scored = [
             (len(prompt_words & words), target)

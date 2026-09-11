@@ -80,8 +80,10 @@ class HookPayload(BaseModel):
     @property
     def file_path(self) -> str:
         """Lowercase normalized file path from tool_input, if any."""
-        raw = self.tool_input.get("file_path") or ""
-        return str(raw).replace("\\", "/").lower()
+        raw = self.tool_input.get("file_path")
+        if not isinstance(raw, str):
+            return ""
+        return raw.replace("\\", "/").lower()
 
     @property
     def content(self) -> str:

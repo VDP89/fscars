@@ -35,6 +35,14 @@ class ScarOutput:
     block: bool = False
     recommended: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        # `recommended=("a.md")` (a missing comma) is a str, not a tuple, and
+        # would otherwise be recorded as four one-character files.
+        if isinstance(self.recommended, str):
+            object.__setattr__(self, "recommended", (self.recommended,))
+        elif not isinstance(self.recommended, tuple):
+            object.__setattr__(self, "recommended", tuple(self.recommended))
+
     @property
     def is_empty(self) -> bool:
         return not (self.additional_context or self.system_message or self.block)

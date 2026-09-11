@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from contextlib import suppress
 from pathlib import Path
@@ -23,7 +24,7 @@ from fscars.adapters.claude_code import ClaudeCodeAdapter
 from fscars.adapters.codex import CodexAdapter
 from fscars.core import engine
 from fscars.core.engine import ScarRegistry
-from fscars.core.payload import HookEventType
+from fscars.core.payload import AUTOMATIC_PROMPT_PREFIXES, HookEventType
 from fscars.core.store import default_store
 
 _ADAPTERS: dict[str, type[Adapter]] = {
@@ -59,6 +60,19 @@ def _force_utf8_io() -> None:
         if callable(reconfigure):
             with suppress(ValueError, OSError):  # exotic/non-reconfigurable streams
                 reconfigure(encoding="utf-8")
+
+
+def _automatic_prompt_prefixes() -> tuple[str, ...] | None:
+    """Markers that make a UserPromptSubmit a harness-written prompt.
+
+    ``FSCARS_AUTOMATIC_PROMPT_PREFIXES`` overrides the default, comma-separated;
+    set it to an empty string to disable the filter. Unset means the default.
+    """
+    raw = os.environ.get("FSCARS_AUTOMATIC_PROMPT_PREFIXES")
+    if raw is None:
+        return AUTOMATIC_PROMPT_PREFIXES
+    prefixes = tuple(p.strip() for p in raw.split(",") if p.strip())
+    return prefixes or None
 
 
 def _read_stdin() -> dict[str, Any] | None:
@@ -107,7 +121,9 @@ def main(argv: list[str] | None = None) -> int:
     # works in a plain `pip install` where `cookbook` is not importable.
     project_root = Path(payload.cwd) if payload.cwd else Path.cwd()
     registry = ScarRegistry.load_from_dir(default_store(project_root).scars_dir)
-    result = engine.run(payload, registry=registry)
+    result = engine.run(
+        payload, registry=registry, automatic_prompt_prefixes=_automatic_prompt_prefixes()
+    )
     sys.stdout.write(adapter.emit_output(result.output, payload))
 
     # Some Codex surfaces do not use exit code 2 as a decision path, so a block

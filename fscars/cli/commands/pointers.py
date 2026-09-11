@@ -52,8 +52,7 @@ def run(
     table.add_column("no read signal", justify="right")
 
     for st in stats:
-        measured = st.fires_with_pointers - st.without_read_signal
-        rate = f"{st.followed_by_read / measured:.1%}" if measured else "-"
+        rate = f"{st.read_rate:.1%}" if st.read_rate is not None else "-"
         table.add_row(
             st.scar_id,
             str(st.fires_with_pointers),

@@ -200,6 +200,7 @@ def run(
     matched: list[str] = []
     additional_context_chunks: list[str] = []
     system_messages: list[str] = []
+    recommended: list[str] = []
     block = False
 
     for scar in candidates:
@@ -234,6 +235,9 @@ def run(
             system_messages.append(output.system_message)
         if output.block:
             block = True
+        for name in output.recommended:
+            if name not in recommended:
+                recommended.append(name)
 
         record = fire.to_record()
         log_fire(record, root=log_root)
@@ -242,6 +246,7 @@ def run(
         additional_context="\n\n".join(additional_context_chunks),
         system_message=" | ".join(system_messages),
         block=block,
+        recommended=tuple(recommended),
     )
     return EngineResult(output=combined, fires=fires, matched_scars=matched)
 

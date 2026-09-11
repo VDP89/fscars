@@ -126,7 +126,8 @@ class CodexAdapter(Adapter):
             return None
 
         tool_name = raw.get("tool_name") or raw.get("toolName")
-        tool_input = dict(raw.get("tool_input") or raw.get("toolInput") or {})
+        tool_input_raw = raw.get("tool_input") or raw.get("toolInput") or {}
+        tool_input = dict(tool_input_raw) if isinstance(tool_input_raw, dict) else {}
 
         # Surface a concrete file_path so path-scoped scars can match, and bridge
         # apply_patch into the Write/Edit world the cross-platform cookbook scars

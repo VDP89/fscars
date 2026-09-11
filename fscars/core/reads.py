@@ -8,12 +8,14 @@ fires that carried ``recommended`` files, so ``fscar pointers`` can report
 how often a pointer was followed by a read of something it pointed at.
 
 The join is deliberately *lax*: any recommended file read later in the same
-session counts, whichever of the recommended files it was. Whether the
-pointer was the *right* one is a judgment this module does not make. The
-production measurement behind this design (doi:10.5281/zenodo.22709602)
-found the relevant file opened after 23.6 % of relevant pointers, with a
-11.0 % read rate when the pointer was wrong, so a read rate alone does not
-separate the two; it bounds the loss at this link.
+session counts, whichever of the recommended files it was, and one read
+credits every earlier fire of that session that named the file (the metric
+is per fire, not per read). Whether the pointer was the *right* one is a
+judgment this module does not make. The production measurement behind this
+design (doi:10.5281/zenodo.22709602) found the relevant file opened after
+23.6 % of relevant pointers, with an 11.0 % read rate when the pointer was
+wrong, so a read rate alone does not separate the two; it bounds the loss at
+this link.
 
 Failures are silent on purpose: nothing here may ever break a hook.
 """
@@ -33,6 +35,11 @@ from fscars.core.fire import FireRecord
 # files through shell commands, which this table does not cover (see
 # docs/pointer_delivery_is_not_enforcement.md for the adapter note).
 READ_TOOL_NAMES: tuple[str, ...] = ("Read",)
+
+# A fire whose output reached the agent. A scar that set `recommended` but
+# emitted nothing (`action == logged`) never delivered its pointer, so it is
+# not a pointer fire for the purposes of the join.
+_DELIVERED_ACTIONS = frozenset({"injected", "blocked"})
 
 
 def reads_path(root: Path | None = None) -> Path:
@@ -88,11 +95,35 @@ def read_reads(*, root: Path | None = None) -> list[dict[str, Any]]:
     return out
 
 
+def _instant(ts: str) -> datetime | None:
+    """Aware datetime for an ISO-8601 stamp, or None when it does not parse.
+
+    Fires and reads are stamped with the host's local offset; a DST change or
+    a machine move inside one session makes the string order and the time
+    order disagree, so the comparison is done on instants when it can be.
+    """
+    try:
+        dt = datetime.fromisoformat(str(ts))
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _not_before(read_ts: str, fire_ts: str) -> bool:
+    a, b = _instant(read_ts), _instant(fire_ts)
+    if a is not None and b is not None:
+        return a >= b
+    return str(read_ts) >= str(fire_ts)
+
+
 def _recommended_was_read(recommended: str, read_path: str) -> bool:
-    """A recommended entry matches a read when the read path ends with it.
+    """A recommended entry matches a read when the read path is it or ends with ``/it``.
 
     Recommended entries are usually bare names (``project_x.md``) or short
     relative paths; the read path is whatever the tool received, normalized.
+    A bare name therefore matches that name in any folder (lax by design).
     """
     rec = normalize_path(recommended)
     while rec.startswith("./"):
@@ -112,42 +143,54 @@ class PointerStats:
     # fires whose session has no read event at all (signal absent, not "not read")
     without_read_signal: int = 0
     recommended_total: int = 0
+    # recommended and not opened, counted only where a read signal exists
     unread_files: dict[str, int] = field(default_factory=dict)
 
     @property
+    def measured(self) -> int:
+        """Fires whose session carries read events: the denominator of the rate."""
+        return self.fires_with_pointers - self.without_read_signal
+
+    @property
     def read_rate(self) -> float | None:
-        if self.fires_with_pointers == 0:
+        """followed_by_read over measured fires; None when nothing was measurable."""
+        if self.measured <= 0:
             return None
-        return self.followed_by_read / self.fires_with_pointers
+        return self.followed_by_read / self.measured
 
 
 def pointer_stats(fires: list[FireRecord], reads: list[dict[str, Any]]) -> list[PointerStats]:
     """Join fires that carried recommendations to later reads in the same session.
 
     A fire counts as *followed by a read* when at least one of its recommended
-    files appears in a read event of the same session with a timestamp at or
-    after the fire's. Fires from sessions with no read events at all are
-    counted separately, because "no signal" and "not read" are different
-    facts and only the second one is a finding.
+    files appears in a read event of the same session at or after the fire's
+    instant. Fires from sessions with no read events at all are counted
+    separately and contribute nothing to ``unread_files``: "no signal" and
+    "not read" are different facts and only the second one is a finding.
+    Fires whose output never reached the agent (``action == logged``) are
+    skipped: they delivered no pointer.
     """
     by_session: dict[str, list[tuple[str, str]]] = {}
     for r in reads:
-        by_session.setdefault(str(r["session_id"]), []).append((str(r.get("timestamp", "")), str(r["file_path"])))
+        by_session.setdefault(str(r["session_id"]), []).append(
+            (str(r.get("timestamp", "")), str(r["file_path"]))
+        )
     sessions_with_reads = set(by_session)
 
     stats: dict[str, PointerStats] = {}
     for f in fires:
         if not f.recommended:
             continue
+        action = f.action if isinstance(f.action, str) else f.action.value
+        if action not in _DELIVERED_ACTIONS:
+            continue
         st = stats.setdefault(f.scar_id, PointerStats(scar_id=f.scar_id))
         st.fires_with_pointers += 1
         st.recommended_total += len(f.recommended)
         if f.session_id not in sessions_with_reads:
             st.without_read_signal += 1
-            for rec in f.recommended:
-                st.unread_files[rec] = st.unread_files.get(rec, 0) + 1
             continue
-        later = [p for ts, p in by_session[f.session_id] if ts >= f.timestamp]
+        later = [p for ts, p in by_session[f.session_id] if _not_before(ts, f.timestamp)]
         hit = any(_recommended_was_read(rec, p) for rec in f.recommended for p in later)
         if hit:
             st.followed_by_read += 1
