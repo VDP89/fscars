@@ -25,7 +25,7 @@
   </p>
 </div>
 
-> Status: **alpha (v0.10.0)**. Install with `pip install fscars`. Core engine, Claude Code and Codex adapters, 6 starter scars scaffolded by `fscar init`, and the validation layers (`fscars.validation`) — a three-tier loop for turning observations into auditable outcomes — are working. The Codex adapter registers all ten native hook events, three of which can block: `PreToolUse`, `PermissionRequest` and `SubagentStop`. `PreToolUse` intercepts the surfaces Codex exposes to it (`Bash` / `apply_patch` / MCP), which makes it a guardrail, not a complete boundary. Read [CHANGELOG.md](CHANGELOG.md) for the current state.
+> Status: **alpha (v0.11.0)**. Install with `pip install fscars`. Core engine, Claude Code and Codex adapters, 6 starter scars scaffolded by `fscar init`, and the validation layers (`fscars.validation`) — a three-tier loop for turning observations into auditable outcomes — are working. The Codex adapter registers all ten native hook events, three of which can block: `PreToolUse`, `PermissionRequest` and `SubagentStop`. `PreToolUse` intercepts the surfaces Codex exposes to it (`Bash` / `apply_patch` / MCP), which makes it a guardrail, not a complete boundary. Read [CHANGELOG.md](CHANGELOG.md) for the current state.
 
 ---
 

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Planned
+
+- Demo GIF rendered with VHS (`assets/demo.tape` storyboard ready in planning doc).
+- Logo + brand assets.
+- Homebrew tap.
+
+## [0.11.0] — 2026-09-11
+
 ### Added
 
 - **Codex shell-read telemetry.** The adapter now implements the engine-side
@@ -32,11 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FSCARS_AUTOMATIC_PROMPT_PREFIXES` still overrides them, including an empty
   value to disable filtering.
 
-### Planned
+### Notes on the release cut
 
-- Demo GIF rendered with VHS (`assets/demo.tape` storyboard ready in planning doc).
-- Logo + brand assets.
-- Homebrew tap.
+- Two observations of the second cold audit were applied at release time: the PowerShell positional-overflow message (`A positional parameter cannot be found that accepts argument ...`) now fails closed like the other shell failure signatures, and `grep -E` / `grep -P` / `rg -I` / `rg -P` are accepted as display-neutral flags. Known conservative misses, by design: command chains (`||`, `|&`), `cat a.md 2>/dev/null`, `sed -n '/x/p'`, `-- -weird.md`.
 
 ## [0.10.0] — 2026-09-11
 
@@ -297,7 +303,8 @@ Initial alpha. Bootstrapped during a single session at DG Ingenieria SRL.
 - Engine swallows scar exceptions for the same reason — a buggy scar in the
   registry does not crash the dispatch.
 
-[Unreleased]: https://github.com/Vdp89/fscars/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Vdp89/fscars/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Vdp89/fscars/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Vdp89/fscars/releases/tag/v0.10.0
 [0.2.0]: https://github.com/Vdp89/fscars/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Vdp89/fscars/releases/tag/v0.1.0

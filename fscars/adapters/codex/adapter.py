@@ -150,8 +150,8 @@ _SEARCH_FLAGS_BY_TOOL = {
     ),
 }
 _SEARCH_SHORT_FLAGS_BY_TOOL = {
-    "rg": frozenset("FHNinSsvwx"),
-    "grep": frozenset("FHhinsvwx"),
+    "rg": frozenset("FHINPinSsvwx"),
+    "grep": frozenset("EFHPhinsvwx"),
 }
 _SEARCH_VALUE_OPTIONS = frozenset(
     {"--after-context", "--before-context", "--context", "--max-count"}
@@ -162,7 +162,7 @@ _PIPELINE_PASSTHROUGH_COMMANDS = frozenset(
 _SHELL_FAILURE_FRAGMENTS = (
     "is not recognized as the name of a cmdlet",
     "command not found",
-    "a parameter cannot be found",
+    "parameter cannot be found",
     "no such file or directory",
 )
 

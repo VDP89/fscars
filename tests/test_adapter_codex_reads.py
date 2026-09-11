@@ -75,6 +75,10 @@ READ_COMMAND_CASES = [
     ("rg -h needle a.md", POSIX_CWD, "Bash", []),
     ("rg -V needle a.md", POSIX_CWD, "Bash", []),
     ("grep -V needle a.md", POSIX_CWD, "Bash", []),
+    ("grep -E 'a|b' a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("grep -P 'a[0-9]' a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("rg -I needle a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
+    ("rg -P 'a[0-9]' a.md", POSIX_CWD, "Bash", ["/repo/a.md"]),
     ("rg -l needle a.md", POSIX_CWD, "Bash", []),
     ("rg -c needle a.md", POSIX_CWD, "Bash", []),
     ("rg -q needle a.md", POSIX_CWD, "Bash", []),
@@ -209,6 +213,7 @@ def test_engine_swallows_adapter_read_path_failure(tmp_path: Path, monkeypatch):
         "cat : The term 'cat' is not recognized as the name of a cmdlet",
         "bash: cat: command not found",
         "Get-Content: A parameter cannot be found that matches parameter name 'x'",
+        "Get-Content : A positional parameter cannot be found that accepts argument 'b.md'.",
         "cat: a.md: No such file or directory",
     ],
 )
