@@ -188,7 +188,7 @@ These are the four cases the paper explicitly excludes. Adding a scar there crea
 Currently supported:
 
 - **Claude Code** (Anthropic) — full adapter, all event types
-- **Codex CLI** (OpenAI) — native hooks via `.codex/hooks.json` (deterministic `PreToolUse` deny on `Bash` / `apply_patch` / MCP), with an `AGENTS.md` fallback / audit contract; see [docs/codex_integration_plan.md](docs/codex_integration_plan.md)
+- **Codex CLI** (OpenAI) — native hooks via `.codex/hooks.json` (deterministic `PreToolUse` deny on `Bash` / `apply_patch` / MCP), with an `AGENTS.md` fallback / audit contract; completed `Bash` reads from a precision-first command whitelist feed `reads.jsonl` without renaming the tool; see [docs/codex_integration_plan.md](docs/codex_integration_plan.md)
 
 On the roadmap:
 

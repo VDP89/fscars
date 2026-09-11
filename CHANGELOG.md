@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Codex shell-read telemetry.** The adapter now implements the engine-side
+  `Adapter.read_paths(payload)` bridge for completed `Bash` / shell /
+  `exec_command` events. It recognizes only explicit, transcript-producing
+  reads (`cat`, `head`, `tail`, `less`, read-only `sed -n`, `rg` / `grep` with
+  one file, and Windows `Get-Content`), resolves relative paths against the
+  payload `cwd`, normalizes them with the same function as pointer joins, and
+  appends one `reads.jsonl` event per file. The original tool name and raw
+  command stay intact for tool-scoped scars.
+- **Codex automatic-prompt defaults.** Codex adds the source-verified
+  `<subagent_notification>` user-fragment marker to the engine's existing
+  task/scheduled markers. `run_hook` now uses the active adapter's defaults;
+  `FSCARS_AUTOMATIC_PROMPT_PREFIXES` still overrides them, including an empty
+  value to disable filtering.
+
 ### Planned
 
 - Demo GIF rendered with VHS (`assets/demo.tape` storyboard ready in planning doc).
