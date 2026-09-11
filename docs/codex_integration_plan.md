@@ -79,6 +79,13 @@ globbing, recursive search, command substitution, `python -c`, unknown options,
 or malformed inputs fail closed to no read. The engine logs each returned path
 independently through the existing never-raise `log_read` boundary.
 
+For native payloads (identified by the presence of `tool_response`), each
+candidate must also still be a regular, readable file. This rejects missing
+targets and directories after failed commands. Codex `PostToolUse` currently
+has no structured exit status, so a command that fails while naming an
+otherwise readable file cannot be distinguished perfectly; that residual case
+remains an upstream telemetry limitation.
+
 This is an **observational surface only**: it neither blocks nor injects
 context. The engine-side adapter hook was chosen so the original `Bash`
 `tool_name` and raw command remain available to tool-scoped scars. A telemetry

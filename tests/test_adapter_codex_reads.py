@@ -107,13 +107,31 @@ def test_codex_read_paths_non_string_or_empty_command_is_safe(command: Any):
     assert CodexAdapter().read_paths(_shell_payload(command)) == []
 
 
+@pytest.mark.parametrize("tool_input", [None, 7, [], ["cat a.md"], "cat a.md"])
+def test_codex_post_payload_non_dict_tool_input_is_safe(tool_input: Any):
+    payload = CodexAdapter().parse_stdin(
+        {
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": tool_input,
+            "cwd": POSIX_CWD,
+        }
+    )
+    assert payload is not None
+    assert payload.tool_input == {}
+    assert CodexAdapter().read_paths(payload) == []
+
+
 def test_codex_read_paths_pre_tool_use_is_not_a_completed_read():
     payload = _shell_payload("cat a.md", event_type=HookEventType.PRE_TOOL_USE)
     assert CodexAdapter().read_paths(payload) == []
 
 
 def test_engine_logs_each_codex_shell_read_without_renaming_tool(tmp_path: Path):
+    (tmp_path / "a.md").write_text("a", encoding="utf-8")
+    (tmp_path / "b.md").write_text("b", encoding="utf-8")
     payload = _shell_payload("cat a.md b.md", cwd=str(tmp_path))
+    payload.raw = {"tool_response": "a\nb\n"}
     store = tmp_path / ".fscars"
     result = engine.run(
         payload,
@@ -126,6 +144,16 @@ def test_engine_logs_each_codex_shell_read_without_renaming_tool(tmp_path: Path)
     assert [row["file_path"] for row in read_reads(root=store)] == [
         f"{str(tmp_path).replace(chr(92), '/').lower()}/a.md",
         f"{str(tmp_path).replace(chr(92), '/').lower()}/b.md",
+    ]
+
+
+def test_codex_official_post_payload_rejects_missing_files_and_directories(tmp_path: Path):
+    (tmp_path / "present.md").write_text("content", encoding="utf-8")
+    (tmp_path / "folder").mkdir()
+    payload = _shell_payload("cat present.md missing.md folder", cwd=str(tmp_path))
+    payload.raw = {"tool_response": "content\ncat: missing.md: no such file\n"}
+    assert CodexAdapter().read_paths(payload) == [
+        f"{str(tmp_path).replace(chr(92), '/').lower()}/present.md"
     ]
 
 

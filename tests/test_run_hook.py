@@ -12,6 +12,7 @@ from fscars import run_hook
 from fscars.adapters.codex import CODEX_AUTOMATIC_PROMPT_PREFIXES, CodexAdapter
 from fscars.cli.commands.init import scaffold_scars
 from fscars.core.log import read_fires
+from fscars.core.reads import read_reads
 from fscars.core.store import default_store
 
 
@@ -259,6 +260,31 @@ def test_run_hook_codex_apply_patch_emits_native_shape(monkeypatch, tmp_path, ca
     assert code == 0
     assert parsed["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
     assert "large-write-review" in parsed["hookSpecificOutput"]["additionalContext"]
+
+
+def test_run_hook_codex_post_bash_logs_read_end_to_end(monkeypatch, tmp_path, capsys):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    (notes / "a.md").write_text("hello", encoding="utf-8")
+    payload = {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "cat notes/a.md"},
+        "tool_response": "hello\n",
+        "cwd": str(tmp_path),
+        "session_id": "read-session",
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    monkeypatch.chdir(tmp_path)
+
+    code = run_hook.main(["--adapter", "codex"])
+
+    assert code == 0
+    assert capsys.readouterr().out == "{}"
+    rows = read_reads(root=tmp_path / ".fscars")
+    assert len(rows) == 1
+    assert rows[0]["file_path"].endswith("/notes/a.md")
+    assert rows[0]["session_id"] == "read-session"
 
 
 def test_run_hook_emits_utf8_even_when_stdout_defaults_to_cp1252(monkeypatch, tmp_path):

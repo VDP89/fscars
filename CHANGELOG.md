@@ -15,8 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads (`cat`, `head`, `tail`, `less`, read-only `sed -n`, `rg` / `grep` with
   one file, and Windows `Get-Content`), resolves relative paths against the
   payload `cwd`, normalizes them with the same function as pointer joins, and
-  appends one `reads.jsonl` event per file. The original tool name and raw
-  command stay intact for tool-scoped scars.
+  appends one `reads.jsonl` event per file. Native payload candidates must also
+  still be regular, readable files. The original tool name and raw command stay
+  intact for tool-scoped scars.
 - **Codex automatic-prompt defaults.** Codex adds the source-verified
   `<subagent_notification>` user-fragment marker to the engine's existing
   task/scheduled markers. `run_hook` now uses the active adapter's defaults;

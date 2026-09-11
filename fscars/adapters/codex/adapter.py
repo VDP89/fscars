@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import ntpath
+import os
 import posixpath
 import re
 from contextlib import suppress
@@ -354,8 +355,8 @@ def _safe_path(path: str) -> bool:
     return not any(char in path for char in "*?[]{}$%~!;|><`\r\n,")
 
 
-def _resolved_path(path: str, cwd: str) -> str:
-    """Resolve a supported path independently of the host running the parser."""
+def _resolved_native_path(path: str, cwd: str) -> str:
+    """Resolve a supported path without changing its case or separator style."""
     if not _safe_path(path):
         return ""
     windows_cwd = bool(_WINDOWS_ABSOLUTE_RE.match(cwd) or cwd.startswith("\\\\"))
@@ -373,7 +374,8 @@ def _resolved_path(path: str, cwd: str) -> str:
             # Unquoted backslashes are escapes in POSIX shell, not separators.
             return ""
         resolved = posixpath.normpath(posixpath.join(cwd, path))
-    return normalize_path(resolved)
+    return resolved
+
 
 # `*** Add File: path`, `*** Update File: path`, `*** Delete File: path`
 _PATCH_PATH_RE = re.compile(
@@ -427,7 +429,9 @@ class CodexAdapter(Adapter):
 
         Only the first stage of a pipeline is parsed. Ambiguous shell syntax,
         redirection, globbing, command substitution, recursive search and
-        unsupported options all fail closed to no read signal.
+        unsupported options all fail closed to no read signal. Native
+        PostToolUse payloads also require each candidate to still be a regular,
+        readable file before telemetry is emitted.
         """
         if payload.event_type != HookEventType.POST_TOOL_USE:
             return []
@@ -462,9 +466,16 @@ class CodexAdapter(Adapter):
 
             resolved: list[str] = []
             for raw_path in raw_paths:
-                path = _resolved_path(raw_path, payload.cwd)
-                if not path:
+                native_path = _resolved_native_path(raw_path, payload.cwd)
+                if not native_path:
                     return []
+                if "tool_response" in payload.raw:
+                    try:
+                        if not Path(native_path).is_file() or not os.access(native_path, os.R_OK):
+                            continue
+                    except OSError:
+                        continue
+                path = normalize_path(native_path)
                 if path not in resolved:
                     resolved.append(path)
             return resolved

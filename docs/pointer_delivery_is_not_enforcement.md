@@ -45,6 +45,12 @@ has a Windows `cwd`. Relative paths are resolved against that `cwd`; quoted
 paths with spaces and Windows paths are supported; only the first pipeline
 stage is considered.
 
+When the native payload includes `tool_response`, the candidate must also be a
+regular, readable file at hook time. This filters missing targets and
+directories. Codex `PostToolUse` does not expose a structured exit status, so a
+failed command that names an otherwise readable file remains indistinguishable
+from a successful read at this observational boundary.
+
 This is a precision-first signal, not a shell parser. Redirection, command
 chains, globbing, recursion, command substitution, `python -c`, `sed -i`,
 unsupported options, and ambiguous paths produce no read event. `apply_patch`
