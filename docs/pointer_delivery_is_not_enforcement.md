@@ -36,4 +36,28 @@ If the read rate for a scar is low and the pointers are right, the fix is on the
 
 ## Adapter note
 
-The reads log keys on tool name `Read` with a `file_path` in `tool_input`, which is how Claude Code exposes file reads. Codex reads files through shell commands (`cat`, `sed`, `rg`) and `apply_patch`, so the Codex adapter does not yet produce read events; `fscar pointers` will show every Codex fire as "no read signal" until it does. See [codex_integration_plan.md](codex_integration_plan.md).
+Claude Code exposes file reads as a `Read` tool with `file_path` in
+`tool_input`. Codex exposes shell and unified-exec calls to hooks as `Bash`, so
+its adapter now derives read events from a deliberately small command
+whitelist: `cat`, `head`, `tail`, `less`, read-only `sed -n`, `rg` / `grep`
+with exactly one explicit file, and PowerShell `Get-Content` when the payload
+has a Windows `cwd`. Relative paths are resolved against that `cwd`; quoted
+paths with spaces and Windows paths are supported. A first pipeline stage is
+credited only when every downstream stage is one of seven content pass-through
+commands; aggregators and other sinks produce no read signal.
+
+The documented `hook_event_name: "PostToolUse"` shape identifies a native
+payload. Its string `tool_response` must contain output, and known shell failure
+signatures on the first output line are rejected even without a structured exit
+status. Local candidates must also be regular, readable files at hook time,
+which filters missing targets and directories; UNC paths deliberately skip the
+synchronous filesystem stat. An unrecognized failure that names an otherwise
+readable local file remains indistinguishable from a successful read at this
+observational boundary.
+
+This is a precision-first signal, not a shell parser. Redirection, command
+chains, globbing, recursion, command substitution, `python -c`, `sed -i`,
+unsupported options, and ambiguous paths produce no read event. `apply_patch`
+remains a write, not a read. A missed read leaves a fire in "no read signal";
+an uncertain command is never credited as a pointer follow-through. See
+[codex_integration_plan.md](codex_integration_plan.md).

@@ -15,7 +15,8 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
-from fscars.core.payload import HookPayload
+from fscars.core.payload import AUTOMATIC_PROMPT_PREFIXES, HookPayload
+from fscars.core.reads import READ_TOOL_NAMES
 from fscars.core.scar import ScarOutput
 
 
@@ -23,6 +24,18 @@ class Adapter(ABC):
     """Common interface for platform adapters."""
 
     name: str = "abstract"
+    automatic_prompt_prefixes: tuple[str, ...] = AUTOMATIC_PROMPT_PREFIXES
+
+    def read_paths(self, payload: HookPayload) -> list[str]:
+        """Paths whose contents this completed tool call loaded into context.
+
+        Platforms with a dedicated ``Read`` tool use the canonical default.
+        Adapters whose reads travel through another tool (for example Codex
+        shell commands) override this method without changing ``tool_name``.
+        """
+        if payload.tool_name in READ_TOOL_NAMES and payload.file_path:
+            return [payload.file_path]
+        return []
 
     @abstractmethod
     def parse_stdin(self, raw: dict[str, Any]) -> HookPayload | None:

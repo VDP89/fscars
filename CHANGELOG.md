@@ -13,6 +13,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Logo + brand assets.
 - Homebrew tap.
 
+## [0.11.0] — 2026-09-11
+
+### Added
+
+- **Codex shell-read telemetry.** The adapter now implements the engine-side
+  `Adapter.read_paths(payload)` bridge for completed `Bash` / shell /
+  `exec_command` events. It recognizes only explicit, transcript-producing
+  reads (`cat`, `head`, `tail`, `less`, read-only `sed -n`, `rg` / `grep` with
+  one file, and Windows `Get-Content`), resolves relative paths against the
+  payload `cwd`, normalizes them with the same function as pointer joins, and
+  appends one `reads.jsonl` event per file. Native payload candidates must also
+  still be regular, readable files. Pipeline reads are credited only through a
+  seven-command pass-through whitelist; native empty/error responses, sink
+  stages, output-only search flags, blocking read modes, malformed adapter
+  results, and unsupported `+` options fail closed. UNC candidates avoid a
+  synchronous network stat. The original tool name and raw command stay intact
+  for tool-scoped scars. `run_hook` pins both fire and read logs to the project
+  resolved from the hook payload, independent of the launcher's working
+  directory.
+- **Codex automatic-prompt defaults.** Codex adds the
+  `<subagent_notification>` marker present in the Codex source to the engine's
+  existing task/scheduled markers; whether that fragment reaches
+  `UserPromptSubmit` remains unverified, and the filter is harmless if it does
+  not. `run_hook` now uses the active adapter's defaults;
+  `FSCARS_AUTOMATIC_PROMPT_PREFIXES` still overrides them, including an empty
+  value to disable filtering.
+
+### Notes on the release cut
+
+- Two observations of the second cold audit were applied at release time: the PowerShell positional-overflow message (`A positional parameter cannot be found that accepts argument ...`) now fails closed like the other shell failure signatures, and `grep -E` / `grep -P` / `rg -I` / `rg -P` are accepted as display-neutral flags. Known conservative misses, by design: command chains (`||`, `|&`), `cat a.md 2>/dev/null`, `sed -n '/x/p'`, `-- -weird.md`.
+
 ## [0.10.0] — 2026-09-11
 
 The census release. A five-month blind measurement of the recall scar this package abstracts (*Injected Recommendations Are Not Enforcement*, [doi:10.5281/zenodo.22709602](https://doi.org/10.5281/zenodo.22709602)) found two things worth turning into code: 43.7 % of the scar's firings landed on prompts no human wrote, and after a relevant pointer the relevant file was opened 23.6 % of the time. Naming a file delivers a pointer; it does not enforce the read. This release filters the first and measures the second.
@@ -272,7 +303,8 @@ Initial alpha. Bootstrapped during a single session at DG Ingenieria SRL.
 - Engine swallows scar exceptions for the same reason — a buggy scar in the
   registry does not crash the dispatch.
 
-[Unreleased]: https://github.com/Vdp89/fscars/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Vdp89/fscars/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Vdp89/fscars/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Vdp89/fscars/releases/tag/v0.10.0
 [0.2.0]: https://github.com/Vdp89/fscars/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Vdp89/fscars/releases/tag/v0.1.0

@@ -21,6 +21,9 @@ hooks must be trusted once via ``/hooks`` in the Codex CLI before they run.
 from __future__ import annotations
 
 import json
+import ntpath
+import os
+import posixpath
 import re
 from contextlib import suppress
 from datetime import datetime, timezone
@@ -28,7 +31,8 @@ from pathlib import Path
 from typing import Any
 
 from fscars.adapters.base import Adapter
-from fscars.core.payload import HookEventType, HookPayload
+from fscars.core.payload import AUTOMATIC_PROMPT_PREFIXES, HookEventType, HookPayload
+from fscars.core.reads import normalize_path
 from fscars.core.scar import ScarOutput
 
 _CODEX_TO_CANONICAL = {
@@ -64,6 +68,372 @@ _CODEX_TO_CANONICAL = {
 # original Codex tool name in `raw`.
 _APPLY_PATCH_NAMES = {"apply_patch", "applyPatch"}
 
+# Codex's own context layer emits completed subagent results as a user-role
+# fragment with this marker. The two shared markers remain for compatibility
+# with harnesses already covered by the engine default.
+# Source: https://github.com/openai/codex/blob/main/
+# codex-rs/core/src/context/subagent_notification.rs
+CODEX_AUTOMATIC_PROMPT_PREFIXES: tuple[str, ...] = (
+    *AUTOMATIC_PROMPT_PREFIXES,
+    "<subagent_notification>",
+)
+
+# Official Codex hooks expose shell commands and unified exec as canonical
+# `Bash`. Lowercase/wrapper aliases keep direct adapter use compatible without
+# changing the strict command grammar below.
+_CODEX_SHELL_NAMES = frozenset({"bash", "shell", "exec_command"})
+_WINDOWS_ABSOLUTE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_SED_PRINT_RE = re.compile(
+    r"\s*(?:(?:\d+|\$)(?:\s*,\s*(?:\d+|\$))?)?\s*p\s*"
+)
+
+_CAT_FLAGS = frozenset(
+    {
+        "-a",
+        "-b",
+        "-e",
+        "-n",
+        "-s",
+        "-t",
+        "-u",
+        "-v",
+        "--number",
+        "--number-nonblank",
+        "--show-all",
+        "--show-ends",
+        "--show-nonprinting",
+        "--show-tabs",
+        "--squeeze-blank",
+    }
+)
+_HEAD_TAIL_FLAGS = frozenset({"-q", "-v", "--quiet", "--silent", "--verbose"})
+_HEAD_TAIL_VALUE_OPTIONS = frozenset({"-c", "-n", "--bytes", "--lines"})
+_LESS_FLAGS = frozenset(
+    {
+        "-f",
+        "-n",
+        "-r",
+        "-s",
+        "--chop-long-lines",
+        "--line-numbers",
+        "--no-init",
+        "--quit-if-one-screen",
+        "--raw-control-chars",
+    }
+)
+_SEARCH_FLAGS_BY_TOOL = {
+    "rg": frozenset(
+        {
+            "--case-sensitive",
+            "--fixed-strings",
+            "--ignore-case",
+            "--invert-match",
+            "--line-number",
+            "--line-regexp",
+            "--no-heading",
+            "--no-line-number",
+            "--smart-case",
+            "--with-filename",
+            "--word-regexp",
+        }
+    ),
+    "grep": frozenset(
+        {
+            "--fixed-strings",
+            "--ignore-case",
+            "--invert-match",
+            "--line-number",
+            "--line-regexp",
+            "--with-filename",
+            "--word-regexp",
+        }
+    ),
+}
+_SEARCH_SHORT_FLAGS_BY_TOOL = {
+    "rg": frozenset("FHINPinSsvwx"),
+    "grep": frozenset("EFHPhinsvwx"),
+}
+_SEARCH_VALUE_OPTIONS = frozenset(
+    {"--after-context", "--before-context", "--context", "--max-count"}
+)
+_PIPELINE_PASSTHROUGH_COMMANDS = frozenset(
+    {"head", "tail", "less", "more", "cat", "tee", "nl"}
+)
+_SHELL_FAILURE_FRAGMENTS = (
+    "is not recognized as the name of a cmdlet",
+    "command not found",
+    "parameter cannot be found",
+    "no such file or directory",
+)
+
+
+def _pipeline_stages(command: str) -> list[str] | None:
+    """Return every simple pipeline stage, or ``None`` for unsafe syntax."""
+    stages: list[str] = []
+    start = 0
+    quote = ""
+    for index, char in enumerate(command):
+        if quote:
+            if char == quote:
+                quote = ""
+            continue
+        if char in ("'", '"'):
+            quote = char
+        elif char == "|":
+            stage = command[start:index].strip()
+            if not stage:
+                return None
+            stages.append(stage)
+            start = index + 1
+        elif char in ";>&<`\r\n" or (
+            char == "#" and (index == 0 or command[index - 1].isspace())
+        ):
+            return None
+    if quote:
+        return None
+    stage = command[start:].strip()
+    if not stage:
+        return None
+    stages.append(stage)
+    return stages
+
+
+def _native_post_tool_payload(payload: HookPayload) -> bool:
+    """Identify the documented native payload by its event shape."""
+    return (
+        isinstance(payload.raw, dict)
+        and payload.raw.get("hook_event_name") == "PostToolUse"
+    )
+
+
+def _native_response_failed(payload: HookPayload) -> bool:
+    """Fail closed when no output, or an obvious shell error, reached Codex."""
+    response = payload.raw.get("tool_response")
+    if not isinstance(response, str) or not response.strip():
+        return True
+    first_line = response.lstrip().splitlines()[0].casefold()
+    return any(fragment in first_line for fragment in _SHELL_FAILURE_FRAGMENTS)
+
+
+def _is_unc_path(path: str) -> bool:
+    return path.startswith(("\\\\", "//"))
+
+
+def _shell_tokens(command: str) -> list[str] | None:
+    """Tokenize whitespace and simple single/double quotes, preserving backslashes."""
+    tokens: list[str] = []
+    current: list[str] = []
+    quote = ""
+    started = False
+    for char in command:
+        if quote:
+            if char == quote:
+                quote = ""
+            else:
+                current.append(char)
+            started = True
+            continue
+        if char in ("'", '"'):
+            quote = char
+            started = True
+        elif char.isspace():
+            if started:
+                tokens.append("".join(current))
+                current = []
+                started = False
+        else:
+            current.append(char)
+            started = True
+    if quote:
+        return None
+    if started:
+        tokens.append("".join(current))
+    return tokens
+
+
+def _command_name(token: str) -> str:
+    name = token.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def _simple_reader_paths(name: str, args: list[str]) -> list[str]:
+    paths: list[str] = []
+    options = True
+    for arg in args:
+        if options and arg == "--":
+            options = False
+        elif options and arg.startswith(("-", "+")):
+            if name == "cat" and arg.lower() in _CAT_FLAGS:
+                continue
+            if name == "cat" and len(arg) > 2 and set(arg[1:].lower()) <= set("abenstuv"):
+                continue
+            if name == "less" and arg.lower() in _LESS_FLAGS:
+                continue
+            return []
+        else:
+            paths.append(arg)
+    return paths
+
+
+def _head_tail_paths(args: list[str]) -> list[str]:
+    paths: list[str] = []
+    options = True
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        lower = arg.lower()
+        if options and arg == "--":
+            options = False
+        elif options and lower in _HEAD_TAIL_FLAGS:
+            pass
+        elif options and lower in _HEAD_TAIL_VALUE_OPTIONS:
+            index += 1
+            if index >= len(args) or not re.fullmatch(r"[+-]?\d+", args[index]):
+                return []
+        elif options and (
+            re.fullmatch(r"-[cn][+-]?\d+", lower)
+            or re.fullmatch(r"-\d+", lower)
+            or re.fullmatch(r"--(?:bytes|lines)=[+-]?\d+", lower)
+        ):
+            pass
+        elif options and arg.startswith(("-", "+")):
+            return []
+        else:
+            paths.append(arg)
+        index += 1
+    return paths
+
+
+def _sed_paths(args: list[str]) -> list[str]:
+    quiet = False
+    scripts: list[str] = []
+    positional: list[str] = []
+    options = True
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        lower = arg.lower()
+        if options and arg == "--":
+            options = False
+        elif options and lower in ("-n", "--quiet", "--silent"):
+            quiet = True
+        elif options and lower in ("-e", "--expression"):
+            index += 1
+            if index >= len(args):
+                return []
+            scripts.append(args[index])
+        elif options and lower.startswith("--expression="):
+            scripts.append(arg.split("=", 1)[1])
+        elif options and arg.startswith("-"):
+            # Includes every in-place form (`-i`, `-i.bak`, `--in-place`).
+            return []
+        else:
+            positional.append(arg)
+        index += 1
+
+    if not quiet:
+        return []
+    if not scripts:
+        if not positional:
+            return []
+        scripts = [positional.pop(0)]
+    if len(scripts) != 1 or _SED_PRINT_RE.fullmatch(scripts[0]) is None:
+        return []
+    return positional
+
+
+def _search_paths(name: str, args: list[str]) -> list[str]:
+    explicit_patterns = 0
+    positional: list[str] = []
+    options = True
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if options and arg == "--":
+            options = False
+        elif options and arg in ("-e", "--regexp"):
+            index += 1
+            if index >= len(args):
+                return []
+            explicit_patterns += 1
+        elif options and arg.startswith("--regexp="):
+            explicit_patterns += 1
+        elif options and arg in _SEARCH_FLAGS_BY_TOOL[name]:
+            pass
+        elif options and (arg in _SEARCH_VALUE_OPTIONS or arg in ("-A", "-B", "-C", "-m")):
+            index += 1
+            if index >= len(args) or not re.fullmatch(r"\d+", args[index]):
+                return []
+        elif options and re.fullmatch(r"-(?:[ABC]|m)\d+", arg):
+            pass
+        elif options and arg.startswith("-"):
+            short = arg[1:]
+            if not short or not set(short) <= _SEARCH_SHORT_FLAGS_BY_TOOL[name]:
+                return []
+        else:
+            positional.append(arg)
+        index += 1
+
+    if explicit_patterns:
+        return positional if len(positional) == 1 else []
+    return [positional[1]] if len(positional) == 2 else []
+
+
+def _get_content_paths(args: list[str]) -> list[str]:
+    paths: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        lower = arg.lower()
+        if lower in ("-literalpath", "-path"):
+            index += 1
+            if index >= len(args):
+                return []
+            paths.append(args[index])
+        elif lower in ("-raw", "-force"):
+            pass
+        elif lower in ("-encoding", "-readcount", "-tail", "-totalcount"):
+            index += 1
+            if index >= len(args):
+                return []
+        elif arg.startswith("-"):
+            return []
+        else:
+            paths.append(arg)
+        index += 1
+    return paths
+
+
+def _safe_path(path: str) -> bool:
+    if not path or path in (".", "..", "-") or path.startswith("-"):
+        return False
+    if path.endswith(("/", "\\")):
+        return False
+    return not any(char in path for char in "*?[]{}$%~!;|><`\r\n,")
+
+
+def _resolved_native_path(path: str, cwd: str) -> str:
+    """Resolve a supported path without changing its case or separator style."""
+    if not _safe_path(path):
+        return ""
+    windows_cwd = bool(_WINDOWS_ABSOLUTE_RE.match(cwd) or cwd.startswith("\\\\"))
+    windows_path = bool(_WINDOWS_ABSOLUTE_RE.match(path) or path.startswith("\\\\"))
+    if windows_path:
+        resolved = ntpath.normpath(path)
+    elif path.startswith("/"):
+        resolved = posixpath.normpath(path)
+    elif not cwd:
+        return ""
+    elif windows_cwd:
+        resolved = ntpath.normpath(ntpath.join(cwd, path))
+    else:
+        if "\\" in path:
+            # Unquoted backslashes are escapes in POSIX shell, not separators.
+            return ""
+        resolved = posixpath.normpath(posixpath.join(cwd, path))
+    return resolved
+
+
 # `*** Add File: path`, `*** Update File: path`, `*** Delete File: path`
 _PATCH_PATH_RE = re.compile(
     r"^\*\*\*\s+(?:Add|Update|Delete)\s+File:\s+(.+?)\s*$",
@@ -82,6 +452,7 @@ class CodexAdapter(Adapter):
     """
 
     name = "codex"
+    automatic_prompt_prefixes = CODEX_AUTOMATIC_PROMPT_PREFIXES
 
     AGENTS_FILE = "AGENTS.md"
     MANIFEST_FILE = ".codex/fscars.json"
@@ -110,6 +481,84 @@ class CodexAdapter(Adapter):
     # Hook-facing contract
     # ------------------------------------------------------------------
 
+    def read_paths(self, payload: HookPayload) -> list[str]:
+        """Derive files whose content a completed, whitelisted shell read exposed.
+
+        The first stage is credited only when every later pipeline stage is a
+        whitelisted pass-through. Ambiguous shell syntax, redirection, globbing,
+        command substitution, recursive search and unsupported options all fail
+        closed to no read signal. Native PostToolUse payloads also require output
+        to have reached the transcript and local candidates to still be regular,
+        readable files before telemetry is emitted.
+        """
+        if payload.event_type != HookEventType.POST_TOOL_USE:
+            return []
+        tool_name = payload.tool_name
+        if not isinstance(tool_name, str) or tool_name.lower() not in _CODEX_SHELL_NAMES:
+            return super().read_paths(payload)
+        command = payload.tool_input.get("command")
+        if not isinstance(command, str):
+            return []
+        command = command.strip()
+        if not command:
+            return []
+
+        try:
+            native_payload = _native_post_tool_payload(payload)
+            if native_payload and _native_response_failed(payload):
+                return []
+
+            stages = _pipeline_stages(command)
+            if not stages:
+                return []
+            for downstream in stages[1:]:
+                downstream_tokens = _shell_tokens(downstream)
+                if (
+                    not downstream_tokens
+                    or _command_name(downstream_tokens[0])
+                    not in _PIPELINE_PASSTHROUGH_COMMANDS
+                ):
+                    return []
+
+            tokens = _shell_tokens(stages[0])
+            if not tokens:
+                return []
+            name = _command_name(tokens[0])
+            args = tokens[1:]
+            if name in ("cat", "less"):
+                raw_paths = _simple_reader_paths(name, args)
+            elif name in ("head", "tail"):
+                raw_paths = _head_tail_paths(args)
+            elif name == "sed":
+                raw_paths = _sed_paths(args)
+            elif name in ("rg", "grep"):
+                raw_paths = _search_paths(name, args)
+            elif name in ("get-content", "gc") and (
+                _WINDOWS_ABSOLUTE_RE.match(payload.cwd) or payload.cwd.startswith("\\\\")
+            ):
+                raw_paths = _get_content_paths(args)
+            else:
+                return []
+
+            resolved: list[str] = []
+            for raw_path in raw_paths:
+                native_path = _resolved_native_path(raw_path, payload.cwd)
+                if not native_path:
+                    return []
+                if native_payload and not _is_unc_path(native_path):
+                    try:
+                        if not Path(native_path).is_file() or not os.access(native_path, os.R_OK):
+                            continue
+                    except OSError:
+                        continue
+                path = normalize_path(native_path)
+                if path not in resolved:
+                    resolved.append(path)
+            return resolved
+        except Exception:
+            # Telemetry must never change the host's outcome.
+            return []
+
     def parse_stdin(self, raw: dict[str, Any]) -> HookPayload | None:
         """Convert a Codex hook JSON payload to a normalized HookPayload."""
         if not isinstance(raw, dict):
@@ -135,7 +584,7 @@ class CodexAdapter(Adapter):
         # Codex-specific, so a scar there matches on Codex's canonical tool name
         # (`apply_patch`) — renaming it to "Edit" would make tool_matchers
         # =("apply_patch",) silently miss.
-        if tool_name in _APPLY_PATCH_NAMES:
+        if isinstance(tool_name, str) and tool_name in _APPLY_PATCH_NAMES:
             patched = self._first_patched_path(tool_input)
             if patched and not tool_input.get("file_path"):
                 tool_input["file_path"] = patched

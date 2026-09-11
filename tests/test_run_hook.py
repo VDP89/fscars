@@ -6,8 +6,13 @@ import io
 import json
 import sys
 
+import pytest
+
 from fscars import run_hook
+from fscars.adapters.codex import CODEX_AUTOMATIC_PROMPT_PREFIXES, CodexAdapter
 from fscars.cli.commands.init import scaffold_scars
+from fscars.core.log import read_fires
+from fscars.core.reads import read_reads
 from fscars.core.store import default_store
 
 
@@ -28,6 +33,82 @@ def test_run_hook_with_unknown_event_emits_empty(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert code == 0
     assert captured.out == "{}"
+
+
+def test_run_hook_with_malformed_tool_name_exits_clean(monkeypatch, capsys):
+    monkeypatch.setattr(
+        "sys.stdin",
+        io.StringIO(
+            json.dumps(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": ["apply_patch"],
+                    "tool_input": {"command": "*** Begin Patch"},
+                }
+            )
+        ),
+    )
+    code = run_hook.main(["--adapter", "codex"])
+    assert code == 0
+    assert capsys.readouterr().out == "{}"
+
+
+@pytest.mark.parametrize("marker", CODEX_AUTOMATIC_PROMPT_PREFIXES)
+def test_run_hook_codex_filters_each_adapter_marker(
+    marker, monkeypatch, tmp_path, capsys
+):
+    """Codex automatic prompts stay silent and never create fire records.
+
+    Shared task/schedule markers are the v0.10 census defaults
+    (doi:10.5281/zenodo.22709602). The Codex-specific marker is present in
+    source; whether it reaches this hook is unverified and filtering it is
+    harmless if it does not:
+    https://github.com/openai/codex/blob/main/
+    codex-rs/core/src/context/subagent_notification.rs
+
+    The payload field is documented at:
+    https://developers.openai.com/codex/hooks
+    """
+    observed = []
+    real_run = run_hook.engine.run
+
+    def capture_result(*args, **kwargs):
+        result = real_run(*args, **kwargs)
+        observed.append(result)
+        return result
+
+    monkeypatch.setattr(run_hook.engine, "run", capture_result)
+    monkeypatch.setattr(
+        "sys.stdin",
+        io.StringIO(
+            json.dumps(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "prompt": f"{marker} generated turn",
+                    "cwd": str(tmp_path),
+                    "session_id": "automatic",
+                }
+            )
+        ),
+    )
+    monkeypatch.chdir(tmp_path)
+
+    code = run_hook.main(["--adapter", "codex"])
+
+    assert code == 0
+    assert capsys.readouterr().out == "{}"
+    assert len(observed) == 1 and observed[0].filtered_automatic_prompt is True
+    assert read_fires(root=tmp_path / ".fscars") == []
+
+
+def test_run_hook_environment_prefix_override_wins_over_codex_defaults(monkeypatch):
+    adapter = CodexAdapter()
+    monkeypatch.delenv("FSCARS_AUTOMATIC_PROMPT_PREFIXES", raising=False)
+    assert run_hook._automatic_prompt_prefixes(adapter) == CODEX_AUTOMATIC_PROMPT_PREFIXES
+    monkeypatch.setenv("FSCARS_AUTOMATIC_PROMPT_PREFIXES", "<only-this>")
+    assert run_hook._automatic_prompt_prefixes(adapter) == ("<only-this>",)
+    monkeypatch.setenv("FSCARS_AUTOMATIC_PROMPT_PREFIXES", "")
+    assert run_hook._automatic_prompt_prefixes(adapter) is None
 
 
 def test_run_hook_with_pre_tool_use_invokes_engine(monkeypatch, tmp_path, capsys):
@@ -198,6 +279,36 @@ def test_run_hook_codex_apply_patch_emits_native_shape(monkeypatch, tmp_path, ca
     assert code == 0
     assert parsed["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
     assert "large-write-review" in parsed["hookSpecificOutput"]["additionalContext"]
+
+
+def test_run_hook_codex_post_bash_logs_read_end_to_end(monkeypatch, tmp_path, capsys):
+    project = tmp_path / "project"
+    launcher = tmp_path / "launcher"
+    project.mkdir()
+    launcher.mkdir()
+    notes = project / "notes"
+    notes.mkdir()
+    (notes / "a.md").write_text("hello", encoding="utf-8")
+    payload = {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "cat notes/a.md"},
+        "tool_response": "hello\n",
+        "cwd": str(project),
+        "session_id": "read-session",
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    monkeypatch.chdir(launcher)
+
+    code = run_hook.main(["--adapter", "codex"])
+
+    assert code == 0
+    assert capsys.readouterr().out == "{}"
+    rows = read_reads(root=project / ".fscars")
+    assert len(rows) == 1
+    assert rows[0]["file_path"].endswith("/notes/a.md")
+    assert rows[0]["session_id"] == "read-session"
+    assert not (launcher / ".fscars").exists()
 
 
 def test_run_hook_emits_utf8_even_when_stdout_defaults_to_cp1252(monkeypatch, tmp_path):

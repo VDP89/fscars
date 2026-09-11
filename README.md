@@ -25,7 +25,7 @@
   </p>
 </div>
 
-> Status: **alpha (v0.10.0)**. Install with `pip install fscars`. Core engine, Claude Code and Codex adapters, 6 starter scars scaffolded by `fscar init`, and the validation layers (`fscars.validation`) — a three-tier loop for turning observations into auditable outcomes — are working. The Codex adapter registers all ten native hook events, three of which can block: `PreToolUse`, `PermissionRequest` and `SubagentStop`. `PreToolUse` intercepts the surfaces Codex exposes to it (`Bash` / `apply_patch` / MCP), which makes it a guardrail, not a complete boundary. Read [CHANGELOG.md](CHANGELOG.md) for the current state.
+> Status: **alpha (v0.11.0)**. Install with `pip install fscars`. Core engine, Claude Code and Codex adapters, 6 starter scars scaffolded by `fscar init`, and the validation layers (`fscars.validation`) — a three-tier loop for turning observations into auditable outcomes — are working. The Codex adapter registers all ten native hook events, three of which can block: `PreToolUse`, `PermissionRequest` and `SubagentStop`. `PreToolUse` intercepts the surfaces Codex exposes to it (`Bash` / `apply_patch` / MCP), which makes it a guardrail, not a complete boundary. Read [CHANGELOG.md](CHANGELOG.md) for the current state.
 
 ---
 
@@ -188,7 +188,7 @@ These are the four cases the paper explicitly excludes. Adding a scar there crea
 Currently supported:
 
 - **Claude Code** (Anthropic) — full adapter, all event types
-- **Codex CLI** (OpenAI) — native hooks via `.codex/hooks.json` (deterministic `PreToolUse` deny on `Bash` / `apply_patch` / MCP), with an `AGENTS.md` fallback / audit contract; see [docs/codex_integration_plan.md](docs/codex_integration_plan.md)
+- **Codex CLI** (OpenAI) — native hooks via `.codex/hooks.json` (deterministic `PreToolUse` deny on `Bash` / `apply_patch` / MCP), with an `AGENTS.md` fallback / audit contract; completed `Bash` reads from a precision-first command whitelist feed `reads.jsonl` without renaming the tool; see [docs/codex_integration_plan.md](docs/codex_integration_plan.md)
 
 On the roadmap:
 

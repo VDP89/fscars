@@ -46,6 +46,7 @@ Code adapter:
 | `install(project_root)` | Registers the fscars entrypoint as a native `command` hook in `.codex/hooks.json` (idempotent, preserves foreign hooks), writes the `AGENTS.md` fallback block, and a `.codex/fscars.json` manifest in `"mode": "native-hooks"`. |
 | `uninstall(project_root)` | Removes only the fscars handlers from `.codex/hooks.json`, plus the `AGENTS.md` block and manifest. |
 | `parse_stdin(raw)` | Parses the Codex hook payload into `HookPayload`; `apply_patch` is normalized to `Edit` with the first touched file path extracted. |
+| `read_paths(payload)` | On completed `Bash` calls, returns normalized paths for a strict whitelist of commands that exposed file content to the transcript; keeps `tool_name` and `raw` unchanged. |
 | `emit_output(output, payload)` | Emits the Codex response schema: nested `decision: {"behavior": "deny", ...}` on `PermissionRequest` block (silent otherwise — never `allow`), `permissionDecision: "deny"` on `PreToolUse` block, `decision: "block"` feedback elsewhere, `additionalContext` otherwise, echoing `hookEventName`. |
 
 The installer registers a catch-all native hook (no `matcher`) per parity event,
@@ -57,6 +58,62 @@ python -m fscars.run_hook --adapter codex
 
 Codex requires non-managed command hooks to be trusted once via `/hooks` in the
 CLI before they run.
+
+## Read events and automatic-prompt filter (added post-v0.10.0)
+
+Codex hooks report both shell commands and unified `exec_command` calls as
+canonical `Bash`, with the original command in `tool_input.command`. On
+`PostToolUse`, the adapter's `read_paths(payload)` recognizes a small grammar:
+
+- `cat`, `head`, `tail`, and `less` with explicit files;
+- `sed -n` with one simple print expression and explicit files (`sed -i` is
+  always rejected);
+- `rg` or `grep` with exactly one explicit file and non-recursive options;
+- PowerShell `Get-Content` / `gc` with a Windows `cwd` and a limited set of
+  path/read options.
+
+The first pipeline stage is credited only when every later stage is one of the
+pass-through commands `head`, `tail`, `less`, `more`, `cat`, `tee`, or `nl`.
+Thus `cat a.md | tee b.md` records `a.md`, never `b.md`, while
+`cat a.md | wc -l` records nothing because the file body did not reach the
+transcript. Quoted paths, Windows absolute paths, and paths relative to the hook
+payload's `cwd` are supported. Redirection, command chains, globbing, recursive
+search, command substitution, `python -c`, unknown options, or malformed inputs
+fail closed to no read. The engine normalizes third-party adapter results inside
+its never-raise telemetry boundary and logs only string paths.
+
+A native payload is identified explicitly by the documented
+`hook_event_name: "PostToolUse"` shape, not by the presence of any response key.
+Its string `tool_response` must be non-empty after trimming. A first output line
+containing a known PowerShell or shell failure signature also produces no read;
+the response body therefore distinguishes these failures even though the event
+has no structured exit status. Each local candidate must still be a regular,
+readable file, which rejects missing targets and directories. UNC candidates
+skip that filesystem stat so the synchronous hook cannot block on a network
+share. An unrecognized failure that names an otherwise readable file remains a
+residual upstream telemetry limitation.
+
+This is an **observational surface only**: it neither blocks nor injects
+context. The engine-side adapter hook was chosen so the original `Bash`
+`tool_name` and raw command remain available to tool-scoped scars. A telemetry
+failure is swallowed and cannot change the host's exit code.
+
+For prompts, the adapter confirms the official `UserPromptSubmit.prompt` field
+and adds `<subagent_notification>` to its defaults. The marker is present in
+Codex's source as a user-role fragment for completed subagent status
+([source](https://github.com/openai/codex/blob/main/codex-rs/core/src/context/subagent_notification.rs)).
+Whether that fragment can reach `UserPromptSubmit` is not established; keeping
+the marker is harmless if it never reaches the hook. It joins the shared
+`<task-notification>` / `<scheduled-task` defaults. When a matching prompt does
+reach the hook, the filter runs before any scar, emits `{}`, exits 0, and writes
+no fire. This is **suppression, not a block or context injection**.
+
+No Codex-specific scheduled-task or resume prefix is claimed. The official hook
+contract models resume as `SessionStart` with source `resume`, not as a
+`UserPromptSubmit` marker. The Codex Desktop scheduled run available during
+implementation had an unmarked `Automation: ...` user prompt; that text is too
+generic to filter safely. `FSCARS_AUTOMATIC_PROMPT_PREFIXES` remains the
+operator override when another harness has measured markers.
 
 ## What Codex receives in `AGENTS.md`
 
