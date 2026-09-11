@@ -111,10 +111,10 @@ def _instant(ts: str) -> datetime | None:
     return dt
 
 
-def _not_before(read_ts: str, fire_ts: str) -> bool:
-    a, b = _instant(read_ts), _instant(fire_ts)
-    if a is not None and b is not None:
-        return a >= b
+def _not_before(read_ts: str, fire_ts: str, read_at: datetime | None, fire_at: datetime | None) -> bool:
+    """Instant order when both stamps parse; string order as the fallback."""
+    if read_at is not None and fire_at is not None:
+        return read_at >= fire_at
     return str(read_ts) >= str(fire_ts)
 
 
@@ -170,11 +170,11 @@ def pointer_stats(fires: list[FireRecord], reads: list[dict[str, Any]]) -> list[
     Fires whose output never reached the agent (``action == logged``) are
     skipped: they delivered no pointer.
     """
-    by_session: dict[str, list[tuple[str, str]]] = {}
+    # (stamp, parsed instant, path) per read; parsed once here, not per fire
+    by_session: dict[str, list[tuple[str, datetime | None, str]]] = {}
     for r in reads:
-        by_session.setdefault(str(r["session_id"]), []).append(
-            (str(r.get("timestamp", "")), str(r["file_path"]))
-        )
+        ts = str(r.get("timestamp", ""))
+        by_session.setdefault(str(r["session_id"]), []).append((ts, _instant(ts), str(r["file_path"])))
     sessions_with_reads = set(by_session)
 
     stats: dict[str, PointerStats] = {}
@@ -190,7 +190,12 @@ def pointer_stats(fires: list[FireRecord], reads: list[dict[str, Any]]) -> list[
         if f.session_id not in sessions_with_reads:
             st.without_read_signal += 1
             continue
-        later = [p for ts, p in by_session[f.session_id] if _not_before(ts, f.timestamp)]
+        fire_at = _instant(f.timestamp)
+        later = [
+            p
+            for ts, at, p in by_session[f.session_id]
+            if _not_before(ts, f.timestamp, at, fire_at)
+        ]
         hit = any(_recommended_was_read(rec, p) for rec in f.recommended for p in later)
         if hit:
             st.followed_by_read += 1

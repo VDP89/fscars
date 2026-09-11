@@ -8,7 +8,9 @@ never injects their content: a name is a pointer, and whether the agent
 opens the file is a separate event that `fscar pointers` measures.
 
 Index format (`.fscars/index.md`, one note per line; anything else ignored,
-including `<!-- ... -->` comment blocks spanning several lines):
+including `<!-- ... -->` comment blocks spanning several lines). A path with
+spaces or parentheses cannot be indexed; rename the note or link it through
+a path without them:
 
     - [project-x](notes/project_x.md) — client X, retaining wall, cost report due Friday
     - notes/csv_encoding.md — pandas.read_csv needs encoding="utf-8" on this dataset
@@ -33,8 +35,10 @@ from fscars.core.fire import Severity
 from fscars.core.payload import HookEventType, HookPayload
 from fscars.core.scar import FunctionalScar, ScarOutput
 
-_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
-_WORD_RE = re.compile(r"[^\W_][\w\-]{3,}", re.UNICODE)
+_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\)")
+# a word: a letter or digit first, then letters, digits or hyphens (no underscores
+# at the edges, so `__init__` and `init` meet)
+_WORD_RE = re.compile(r"[^\W_](?:[\w\-]*[^\W_])?", re.UNICODE)
 _STOP = frozenset(
     {
         "this", "that", "with", "from", "have", "what", "when", "which", "there",
@@ -53,7 +57,7 @@ def _fold(text: str) -> str:
 
 
 def _words(text: str) -> set[str]:
-    return {w for w in _WORD_RE.findall(_fold(text)) if w not in _STOP}
+    return {w for w in _WORD_RE.findall(_fold(text)) if len(w) >= 4 and w not in _STOP}
 
 
 def _parse_index(text: str) -> list[tuple[str, set[str]]]:

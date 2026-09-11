@@ -41,7 +41,7 @@ class ScarOutput:
         if isinstance(self.recommended, str):
             object.__setattr__(self, "recommended", (self.recommended,))
         elif not isinstance(self.recommended, tuple):
-            object.__setattr__(self, "recommended", tuple(self.recommended))
+            object.__setattr__(self, "recommended", tuple(self.recommended or ()))
 
     @property
     def is_empty(self) -> bool:
