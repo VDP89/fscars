@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from fscars.adapters.claude_code import ClaudeCodeAdapter
-from fscars.core.payload import HookEventType
+from fscars.core.payload import HookEventType, HookPayload
 from fscars.core.scar import ScarOutput
 
 
@@ -45,18 +45,49 @@ def test_emit_empty_output_is_compact():
     assert out == "{}"
 
 
-def test_emit_output_with_context_and_block():
+def _payload(event: str) -> HookPayload:
+    return ClaudeCodeAdapter().parse_stdin(
+        {"hook_event_name": event, "tool_name": "Write", "tool_input": {}, "cwd": ".", "session_id": "s"}
+    )
+
+
+def test_emit_output_pretool_block_is_documented_deny():
     out = ClaudeCodeAdapter().emit_output(
-        ScarOutput(
-            additional_context="some context",
-            system_message="sys",
-            block=True,
-        )
+        ScarOutput(additional_context="some context", system_message="sys", block=True),
+        _payload("PreToolUse"),
     )
     parsed = json.loads(out)
-    assert parsed["hookSpecificOutput"]["additionalContext"] == "some context"
-    assert parsed["hookSpecificOutput"]["decision"] == "block"
+    hs = parsed["hookSpecificOutput"]
+    assert hs["hookEventName"] == "PreToolUse"
+    assert hs["permissionDecision"] == "deny"
+    assert hs["permissionDecisionReason"] == "some context"
+    assert "decision" not in hs
     assert parsed["systemMessage"] == "sys"
+
+
+def test_emit_output_pretool_warn_carries_event_name():
+    out = ClaudeCodeAdapter().emit_output(ScarOutput(additional_context="ctx"), _payload("PreToolUse"))
+    parsed = json.loads(out)
+    assert parsed == {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "ctx"}}
+
+
+def test_emit_output_stop_block_is_top_level():
+    out = ClaudeCodeAdapter().emit_output(ScarOutput(additional_context="run the validator", block=True), _payload("Stop"))
+    parsed = json.loads(out)
+    assert parsed == {"decision": "block", "reason": "run the validator"}
+
+
+def test_emit_output_stop_without_block_injects_nothing():
+    out = ClaudeCodeAdapter().emit_output(ScarOutput(additional_context="ctx"), _payload("Stop"))
+    assert out == "{}"
+
+
+def test_emit_output_posttool_context_and_block():
+    out = ClaudeCodeAdapter().emit_output(ScarOutput(additional_context="ctx", block=True), _payload("PostToolUse"))
+    parsed = json.loads(out)
+    assert parsed["decision"] == "block"
+    assert parsed["reason"] == "ctx"
+    assert parsed["hookSpecificOutput"] == {"hookEventName": "PostToolUse", "additionalContext": "ctx"}
 
 
 def test_install_creates_settings(tmp_project: Path):

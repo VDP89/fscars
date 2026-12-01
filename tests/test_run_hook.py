@@ -359,3 +359,53 @@ def test_force_utf8_io_reconfigures_stdin_and_stdout(monkeypatch):
 
     assert in_stream.encoding.replace("-", "").lower() == "utf8"
     assert out_stream.encoding.replace("-", "").lower() == "utf8"
+
+
+_DENY_WRITE_SCAR = (
+    "from fscars.core.fire import Severity\n"
+    "from fscars.core.payload import HookEventType, HookPayload\n"
+    "from fscars.core.scar import FunctionalScar, ScarOutput\n"
+    "\n"
+    "class DenyRaw(FunctionalScar):\n"
+    "    scar_id = 'deny-raw'\n"
+    "    name = 'Deny writes to data/raw'\n"
+    "    rule = 'never write data/raw'\n"
+    "    severity = Severity.BLOCK\n"
+    "    event_type = HookEventType.PRE_TOOL_USE\n"
+    "    def matches(self, payload: HookPayload) -> bool:\n"
+    "        return 'data/raw' in payload.file_path\n"
+    "    def build_output(self, payload: HookPayload) -> ScarOutput:\n"
+    "        return ScarOutput(additional_context='Blocked: data/raw is read-only.', block=True)\n"
+    "\n"
+    "scar = DenyRaw()\n"
+)
+
+
+def test_run_hook_env_dirs_keep_project_clean_and_deny_reaches_stderr(monkeypatch, tmp_path, capsys):
+    """FSCARS_SCARS_DIR / FSCARS_LOG_ROOT load scars and write logs outside the
+    project; a Claude Code PreToolUse block emits the documented deny shape,
+    writes the reason to stderr and exits 2."""
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    (outside / "scars").mkdir(parents=True)
+    project.mkdir()
+    (outside / "scars" / "deny_raw.py").write_text(_DENY_WRITE_SCAR, encoding="utf-8")
+    monkeypatch.setenv("FSCARS_SCARS_DIR", str(outside / "scars"))
+    monkeypatch.setenv("FSCARS_LOG_ROOT", str(outside / "store"))
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": "data/raw/x.csv", "content": "a"},
+        "cwd": str(project),
+        "session_id": "t",
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    code = run_hook.main([])
+    captured = capsys.readouterr()
+    parsed = json.loads(captured.out)
+    assert code == 2
+    assert parsed["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "read-only" in parsed["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "read-only" in captured.err
+    assert not (project / ".fscars").exists()
+    assert (outside / "store" / "logs" / "fires.jsonl").exists()

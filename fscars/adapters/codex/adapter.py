@@ -663,11 +663,12 @@ class CodexAdapter(Adapter):
                 decision_result["systemMessage"] = output.system_message
             return json.dumps(decision_result, ensure_ascii=False)
 
-        if event_type == HookEventType.SUBAGENT_STOP:
-            # Strict output schema (additionalProperties: false, NO
+        if event_type in (HookEventType.SUBAGENT_STOP, HookEventType.STOP):
+            # Strict output schemas (additionalProperties: false, NO
             # hookSpecificOutput): only top-level fields are valid. A block uses
             # decision/reason; systemMessage is the surface's only context channel.
             # See codex-rs/hooks/schema/generated/subagent-stop.command.output.schema.json
+            # and stop.command.output.schema.json
             stop_result: dict[str, Any] = {}
             if output.block:
                 stop_result["decision"] = "block"

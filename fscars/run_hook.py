@@ -124,17 +124,29 @@ def main(argv: list[str] | None = None) -> int:
     # Discover the project's own scars (scaffolded by `fscar init`) rather than
     # the packaged cookbook catalog: scars are per-project and opt-in, and this
     # works in a plain `pip install` where `cookbook` is not importable.
+    # FSCARS_SCARS_DIR / FSCARS_LOG_ROOT move the scars and the logs outside the
+    # project (an experiment harness must not write inside the agent's repo).
     project_root = Path(payload.cwd) if payload.cwd else Path.cwd()
     store = default_store(project_root)
-    registry = ScarRegistry.load_from_dir(store.scars_dir)
+    scars_dir = Path(os.environ["FSCARS_SCARS_DIR"]) if os.environ.get("FSCARS_SCARS_DIR") else store.scars_dir
+    log_root = Path(os.environ["FSCARS_LOG_ROOT"]) if os.environ.get("FSCARS_LOG_ROOT") else store.root
+    registry = ScarRegistry.load_from_dir(scars_dir)
     result = engine.run(
         payload,
         registry=registry,
-        log_root=store.root,
+        log_root=log_root,
         automatic_prompt_prefixes=_automatic_prompt_prefixes(adapter),
         adapter=adapter,
     )
     sys.stdout.write(adapter.emit_output(result.output, payload))
+
+    if result.output.block and payload.event_type not in _EXIT_ZERO_EVENTS:
+        # On exit 2 both runtimes read the reason from stderr.
+        sys.stderr.write(
+            result.output.additional_context
+            or result.output.system_message
+            or "fscars: blocked by a functional scar."
+        )
 
     # Some Codex surfaces do not use exit code 2 as a decision path, so a block
     # there must NOT exit 2: PermissionRequest conveys its denial through the

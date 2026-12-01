@@ -66,25 +66,58 @@ class ClaudeCodeAdapter(Adapter):
     def emit_output(self, output: ScarOutput, payload: HookPayload | None = None) -> str:
         """Build the JSON string Claude Code expects on stdout.
 
-        On block, the run_hook script also exits with code 2 — the
-        decision="block" field is for surface visibility. ``payload`` is
-        accepted for interface parity with other adapters but unused here:
-        Claude Code does not require the originating event name in the output.
+        Shapes follow the Claude Code hooks reference:
+
+        * PreToolUse: ``hookSpecificOutput`` with ``hookEventName``; a block is
+          ``permissionDecision: "deny"`` + ``permissionDecisionReason`` (the
+          reason reaches the model); a warning is ``additionalContext``.
+        * Stop / SubagentStop: a block is top-level ``decision: "block"`` +
+          ``reason``. A non-blocking Stop emits no model-visible context: Stop
+          context would keep the conversation going, which is a block in effect.
+        * Other events: a block is top-level ``decision``/``reason``; context is
+          ``hookSpecificOutput.additionalContext`` with ``hookEventName``.
+
+        ``run_hook`` also writes the block reason to stderr and exits 2, so the
+        reason reaches the model on either documented block path.
         """
         if output.is_empty:
             return "{}"
 
+        event_type = payload.event_type if payload is not None else HookEventType.PRE_TOOL_USE
+        event_name = event_type.value
+        reason = (
+            output.additional_context
+            or output.system_message
+            or "fscars: blocked by a functional scar."
+        )
         result: dict[str, Any] = {}
-        hook_specific: dict[str, Any] = {}
-        if output.additional_context:
-            hook_specific["additionalContext"] = output.additional_context
-        if output.block:
-            hook_specific["decision"] = "block"
-        if hook_specific:
-            result["hookSpecificOutput"] = hook_specific
+
+        if event_type == HookEventType.PRE_TOOL_USE:
+            hook_specific: dict[str, Any] = {"hookEventName": event_name}
+            if output.block:
+                hook_specific["permissionDecision"] = "deny"
+                hook_specific["permissionDecisionReason"] = reason
+            elif output.additional_context:
+                hook_specific["additionalContext"] = output.additional_context
+            if len(hook_specific) > 1:
+                result["hookSpecificOutput"] = hook_specific
+        elif event_type in (HookEventType.STOP, HookEventType.SUBAGENT_STOP):
+            if output.block:
+                result["decision"] = "block"
+                result["reason"] = reason
+        else:
+            if output.block:
+                result["decision"] = "block"
+                result["reason"] = reason
+            if output.additional_context:
+                result["hookSpecificOutput"] = {
+                    "hookEventName": event_name,
+                    "additionalContext": output.additional_context,
+                }
+
         if output.system_message:
             result["systemMessage"] = output.system_message
-        return json.dumps(result, ensure_ascii=False)
+        return json.dumps(result, ensure_ascii=False) if result else "{}"
 
     # -----------------------------------------------------------------
     # install / uninstall — wire up `.claude/settings.json`
