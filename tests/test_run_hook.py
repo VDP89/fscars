@@ -411,6 +411,44 @@ def test_run_hook_env_dirs_keep_project_clean_and_deny_reaches_stderr(monkeypatc
     assert (outside / "store" / "logs" / "fires.jsonl").exists()
 
 
+_STOP_GATE_SCAR = (
+    "from fscars.core.fire import Severity\n"
+    "from fscars.core.payload import HookEventType, HookPayload\n"
+    "from fscars.core.scar import FunctionalScar, ScarOutput\n"
+    "\n"
+    "class StopGate(FunctionalScar):\n"
+    "    scar_id = 'stop-gate'\n"
+    "    name = 'Validate before finishing'\n"
+    "    rule = 'run the validator before you finish'\n"
+    "    severity = Severity.BLOCK\n"
+    "    event_type = HookEventType.STOP\n"
+    "    def matches(self, payload: HookPayload) -> bool:\n"
+    "        return True\n"
+    "    def build_output(self, payload: HookPayload) -> ScarOutput:\n"
+    "        return ScarOutput(additional_context='Run the validator before you finish.', block=True)\n"
+    "\n"
+    "scar = StopGate()\n"
+)
+
+
+@pytest.mark.parametrize("adapter,expected_exit", [("codex", 0), ("claude_code", 2)])
+def test_run_hook_stop_block_exit_code_per_runtime(monkeypatch, tmp_path, capsys, adapter, expected_exit):
+    """Stop block: top-level decision/reason in both runtimes; Codex needs exit 0, Claude Code exit 2."""
+    outside = tmp_path / "outside"
+    (outside / "scars").mkdir(parents=True)
+    (outside / "scars" / "stop_gate.py").write_text(_STOP_GATE_SCAR, encoding="utf-8")
+    monkeypatch.setenv("FSCARS_SCARS_DIR", str(outside / "scars"))
+    monkeypatch.setenv("FSCARS_LOG_ROOT", str(outside / "store"))
+    payload = {"hook_event_name": "Stop", "cwd": str(tmp_path), "session_id": "t", "stop_hook_active": False}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    code = run_hook.main(["--adapter", adapter])
+    parsed = json.loads(capsys.readouterr().out)
+    assert code == expected_exit
+    assert parsed["decision"] == "block"
+    assert "validator" in parsed["reason"]
+    assert "hookSpecificOutput" not in parsed
+
+
 def test_run_hook_codex_pretool_deny_exits_zero_with_json(monkeypatch, tmp_path, capsys):
     """Codex honors a PreToolUse deny only as JSON with exit 0 (exit 2 = failed hook, call proceeds)."""
     outside = tmp_path / "outside"
