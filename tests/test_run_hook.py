@@ -409,3 +409,26 @@ def test_run_hook_env_dirs_keep_project_clean_and_deny_reaches_stderr(monkeypatc
     assert "read-only" in captured.err
     assert not (project / ".fscars").exists()
     assert (outside / "store" / "logs" / "fires.jsonl").exists()
+
+
+def test_run_hook_codex_pretool_deny_exits_zero_with_json(monkeypatch, tmp_path, capsys):
+    """Codex honors a PreToolUse deny only as JSON with exit 0 (exit 2 = failed hook, call proceeds)."""
+    outside = tmp_path / "outside"
+    (outside / "scars").mkdir(parents=True)
+    (outside / "scars" / "deny_raw.py").write_text(_DENY_WRITE_SCAR, encoding="utf-8")
+    monkeypatch.setenv("FSCARS_SCARS_DIR", str(outside / "scars"))
+    monkeypatch.setenv("FSCARS_LOG_ROOT", str(outside / "store"))
+    patch = "*** Begin Patch\n*** Add File: data/raw/x.csv\n+a\n*** End Patch\n"
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "apply_patch",
+        "tool_input": {"command": patch, "file_path": "data/raw/x.csv"},
+        "cwd": str(tmp_path),
+        "session_id": "t",
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    code = run_hook.main(["--adapter", "codex"])
+    parsed = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert parsed["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "read-only" in parsed["hookSpecificOutput"]["permissionDecisionReason"]

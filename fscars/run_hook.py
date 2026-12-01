@@ -155,6 +155,12 @@ def main(argv: list[str] | None = None) -> int:
     # output is the contract; exit 0. See developers.openai.com/codex/hooks.
     if payload.event_type in _EXIT_ZERO_EVENTS:
         return 0
+    # Codex honors a PreToolUse deny / Stop block only as JSON with exit 0: with exit 2 it marks the
+    # hook run as failed and lets the call proceed (live check, codex-cli 0.166.0-alpha.6, Windows,
+    # 2026-12-01). The JSON emitted above carries the decision.
+    if (args.adapter == "codex" and result.output.block
+            and payload.event_type in (HookEventType.PRE_TOOL_USE, HookEventType.STOP)):
+        return 0
     return result.exit_code
 
 
