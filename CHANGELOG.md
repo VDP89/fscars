@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.12.0] — 2026-12-22
 
-**Run `fscar init` again in every Claude Code project after upgrading.**
+**Run `fscar init --no-scars` again in every Claude Code project after upgrading.**
 
 ### Fixed
 
@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing from that file: no fscars hook, and none of the project's own hooks and
   permission rules. `fscar init` now writes the documented shape and replaces the old
   entries, and `fscar doctor`, which reported the old shape as wired, now warns about it.
+- **`fscar init` no longer erases a config file it cannot read.** A
+  `.claude/settings.json` or `.codex/hooks.json` saved with a UTF-8 BOM, which Claude
+  Code accepts, or with invalid JSON was replaced by the fscars entries alone. The BOM
+  is now accepted, and any other unreadable file is left as it is with an error.
 - **Codex: blocking scars now block.** Since v0.4.0, `run_hook` answered a Codex block
   with JSON, exit code 2 and nothing on stderr. Codex reads the JSON only on
   exit 0, so it ignored the response: a blocking scar on `PreToolUse`,
@@ -39,8 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `systemMessage`, no `hookSpecificOutput`), as `SubagentStop` already did.
 - **Claude Code: warnings and block reasons now reach the model.** With v0.11.0 and a
   correctly wired hook, Claude Code 2.1.333 stopped the action on a block but did not
-  get the reason, and discarded the context of a non-blocking scar, because the JSON
-  lacked `hookEventName`. A `PreToolUse` block is now `permissionDecision: "deny"` with
+  get the reason, because stderr was empty, and discarded the context of a non-blocking
+  scar, because the JSON lacked `hookEventName`. A `PreToolUse` block is now `permissionDecision: "deny"` with
   `permissionDecisionReason`, other events use top-level `decision` / `reason`, and
   context carries `hookEventName`. The exit code is still 2, with the reason on stderr.
 
@@ -50,9 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   context keeps the conversation going, which is a block in effect.
 - **Codex: a non-blocking `Stop` scar now speaks through `systemMessage`**, the only
   context channel in that event's schema.
-- **Codex: check your `Stop` and `SubagentStop` scars before upgrading.** They had no
-  effect until now. One that always matches will keep the agent working: let it pass
-  when `payload.raw["stop_hook_active"]` is true.
+- **Check your blocking `Stop` and `SubagentStop` scars before upgrading.** On Codex, and
+  on Claude Code projects wired by `fscar init`, they had no effect until now. One that
+  always matches will keep the agent working: let it pass when
+  `payload.raw["stop_hook_active"]` is true.
 
 ### Added
 

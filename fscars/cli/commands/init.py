@@ -134,15 +134,19 @@ def run(
         scaffold_index(store)
 
     trust_hint = ""
-    if adapter == "claude_code":
-        ClaudeCodeAdapter().install(project_root)
-        wired = ".claude/settings.json"
-    elif adapter == "codex":
-        CodexAdapter().install(project_root)
-        wired = ".codex/hooks.json + AGENTS.md (+ .codex/fscars.json)"
-        trust_hint = "Run `/hooks` in the Codex CLI once to review and trust the fscars hooks."
-    else:
-        raise typer.BadParameter(f"Unknown adapter: {adapter}")
+    try:
+        if adapter == "claude_code":
+            ClaudeCodeAdapter().install(project_root)
+            wired = ".claude/settings.json"
+        elif adapter == "codex":
+            CodexAdapter().install(project_root)
+            wired = ".codex/hooks.json + AGENTS.md (+ .codex/fscars.json)"
+            trust_hint = "Run `/hooks` in the Codex CLI once to review and trust the fscars hooks."
+        else:
+            raise typer.BadParameter(f"Unknown adapter: {adapter}")
+    except ValueError as exc:
+        typer.secho(f"[X] {exc}. The file was left as it is: fix it and run `fscar init` again.", fg=typer.colors.RED)
+        raise typer.Exit(1) from exc
 
     if fresh:
         typer.secho(

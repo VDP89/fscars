@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fscars.adapters.base import Adapter
+from fscars.adapters.base import Adapter, load_config
 from fscars.core.payload import HookEventType, HookPayload
 from fscars.core.scar import ScarOutput
 
@@ -140,14 +140,7 @@ class ClaudeCodeAdapter(Adapter):
         settings_path = project_root / self.SETTINGS_FILE
         settings_path.parent.mkdir(parents=True, exist_ok=True)
 
-        if settings_path.exists():
-            try:
-                settings = json.loads(settings_path.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                settings = {}
-        else:
-            settings = {}
-
+        settings = load_config(settings_path)
         hooks = settings.setdefault("hooks", {})
 
         for event in self.WANTED_EVENTS:
@@ -169,11 +162,7 @@ class ClaudeCodeAdapter(Adapter):
         settings_path = project_root / self.SETTINGS_FILE
         if not settings_path.exists():
             return
-        try:
-            settings = json.loads(settings_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            return
-
+        settings = load_config(settings_path)
         hooks = settings.get("hooks") or {}
         for event, entries in list(hooks.items()):
             if not isinstance(entries, list):

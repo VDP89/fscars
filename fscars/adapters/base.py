@@ -11,6 +11,7 @@ Cursor, etc.). The adapter knows:
 
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,22 @@ from typing import Any
 from fscars.core.payload import AUTOMATIC_PROMPT_PREFIXES, HookPayload
 from fscars.core.reads import READ_TOOL_NAMES
 from fscars.core.scar import ScarOutput
+
+
+def load_config(path: Path) -> dict[str, Any]:
+    """Read a host config file; missing or empty is ``{}``.
+
+    Raises ``ValueError`` when the content is not a JSON object, so that a caller
+    about to rewrite the file never replaces settings it could not read.
+    """
+    try:
+        text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+        data = json.loads(text) if text.strip() else {}
+    except ValueError as exc:
+        raise ValueError(f"{path} is not valid JSON ({exc})") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a JSON object")
+    return data
 
 
 class Adapter(ABC):

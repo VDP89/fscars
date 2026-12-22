@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fscars.adapters.base import Adapter
+from fscars.adapters.base import Adapter, load_config
 from fscars.core.payload import AUTOMATIC_PROMPT_PREFIXES, HookEventType, HookPayload
 from fscars.core.reads import normalize_path
 from fscars.core.scar import ScarOutput
@@ -756,6 +756,8 @@ class CodexAdapter(Adapter):
         and it preserves any non-fscars hooks already in ``.codex/hooks.json``.
         """
         project_root.mkdir(parents=True, exist_ok=True)
+        hooks_path = project_root / self.HOOKS_FILE
+        config = load_config(hooks_path)  # before any write: it raises on a file it cannot read
 
         # 1. AGENTS.md operating notes (fallback / audit contract).
         agents_path = project_root / self.AGENTS_FILE
@@ -766,9 +768,7 @@ class CodexAdapter(Adapter):
         )
 
         # 2. Native hooks.json registration.
-        hooks_path = project_root / self.HOOKS_FILE
         hooks_path.parent.mkdir(parents=True, exist_ok=True)
-        config = self._load_hooks_config(hooks_path)
         self._merge_fscars_hooks(config)
         hooks_path.write_text(
             json.dumps(config, indent=2, ensure_ascii=False) + "\n",
@@ -811,7 +811,7 @@ class CodexAdapter(Adapter):
         # hooks.json — strip only fscars handlers.
         hooks_path = project_root / self.HOOKS_FILE
         if hooks_path.exists():
-            config = self._load_hooks_config(hooks_path)
+            config = load_config(hooks_path)
             if self._strip_fscars_hooks(config):
                 hooks_path.unlink()
             else:
@@ -834,17 +834,6 @@ class CodexAdapter(Adapter):
     # ------------------------------------------------------------------
     # hooks.json helpers
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _load_hooks_config(path: Path) -> dict[str, Any]:
-        """Read hooks.json defensively; an unreadable/invalid file → empty."""
-        if not path.exists():
-            return {}
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            return {}
-        return data if isinstance(data, dict) else {}
 
     def _handler(self) -> dict[str, Any]:
         return {
