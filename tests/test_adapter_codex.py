@@ -259,6 +259,17 @@ def test_emit_subagent_stop_block_uses_top_level_decision():
     assert "hookSpecificOutput" not in parsed
 
 
+def test_emit_stop_block_uses_top_level_decision_only():
+    # Stop shares the strict top-level-only schema with SubagentStop
+    # (codex-rs/hooks/schema/generated/stop.command.output.schema.json).
+    out = CodexAdapter().emit_output(
+        ScarOutput(additional_context="run the validator first", block=True),
+        _payload(HookEventType.STOP),
+    )
+    parsed = json.loads(out)
+    assert parsed == {"decision": "block", "reason": "run the validator first"}
+
+
 def test_emit_subagent_stop_non_block_uses_system_message():
     # No additionalContext channel on this surface — context rides systemMessage.
     out = CodexAdapter().emit_output(

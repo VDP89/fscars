@@ -217,8 +217,7 @@ def test_run_hook_codex_permission_request_denies(monkeypatch, tmp_path, capsys)
 
 
 def test_run_hook_codex_subagent_stop_blocks(monkeypatch, tmp_path, capsys):
-    """A SubagentStop scar that blocks emits the top-level decision:block shape
-    and exits 2 (a documented SubagentStop block path)."""
+    """A SubagentStop scar that blocks emits the top-level decision:block shape."""
     scars_dir = default_store(tmp_path).scars_dir
     scars_dir.mkdir(parents=True, exist_ok=True)
     (scars_dir / "stop_gate.py").write_text(
@@ -252,7 +251,7 @@ def test_run_hook_codex_subagent_stop_blocks(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     code = run_hook.main(["--adapter", "codex"])
     parsed = json.loads(capsys.readouterr().out)
-    assert code == 2
+    assert code == 0
     assert parsed["decision"] == "block"
     assert "coverage" in parsed["reason"].lower()
 
@@ -359,3 +358,182 @@ def test_force_utf8_io_reconfigures_stdin_and_stdout(monkeypatch):
 
     assert in_stream.encoding.replace("-", "").lower() == "utf8"
     assert out_stream.encoding.replace("-", "").lower() == "utf8"
+
+
+_DENY_WRITE_SCAR = (
+    "from fscars.core.fire import Severity\n"
+    "from fscars.core.payload import HookEventType, HookPayload\n"
+    "from fscars.core.scar import FunctionalScar, ScarOutput\n"
+    "\n"
+    "class DenyRaw(FunctionalScar):\n"
+    "    scar_id = 'deny-raw'\n"
+    "    name = 'Deny writes to data/raw'\n"
+    "    rule = 'never write data/raw'\n"
+    "    severity = Severity.BLOCK\n"
+    "    event_type = HookEventType.PRE_TOOL_USE\n"
+    "    def matches(self, payload: HookPayload) -> bool:\n"
+    "        return 'data/raw' in payload.file_path\n"
+    "    def build_output(self, payload: HookPayload) -> ScarOutput:\n"
+    "        return ScarOutput(additional_context='Blocked: data/raw is read-only.', block=True)\n"
+    "\n"
+    "scar = DenyRaw()\n"
+)
+
+
+def test_run_hook_env_dirs_keep_project_clean_and_deny_reaches_stderr(monkeypatch, tmp_path, capsys):
+    """FSCARS_SCARS_DIR / FSCARS_LOG_ROOT load scars and write logs outside the
+    project; a Claude Code PreToolUse block emits the documented deny shape,
+    writes the reason to stderr and exits 2."""
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    (outside / "scars").mkdir(parents=True)
+    project.mkdir()
+    (outside / "scars" / "deny_raw.py").write_text(_DENY_WRITE_SCAR, encoding="utf-8")
+    monkeypatch.setenv("FSCARS_SCARS_DIR", str(outside / "scars"))
+    monkeypatch.setenv("FSCARS_LOG_ROOT", str(outside / "store"))
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Write",
+        "tool_input": {"file_path": "data/raw/x.csv", "content": "a"},
+        "cwd": str(project),
+        "session_id": "t",
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    code = run_hook.main([])
+    captured = capsys.readouterr()
+    parsed = json.loads(captured.out)
+    assert code == 2
+    assert parsed["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "read-only" in parsed["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "read-only" in captured.err
+    assert not (project / ".fscars").exists()
+    assert (outside / "store" / "logs" / "fires.jsonl").exists()
+
+
+_GATE_SCAR = (
+    "from fscars.core.fire import Severity\n"
+    "from fscars.core.payload import HookEventType, HookPayload\n"
+    "from fscars.core.scar import FunctionalScar, ScarOutput\n"
+    "\n"
+    "class Gate(FunctionalScar):\n"
+    "    scar_id = 'gate'\n"
+    "    name = 'Validate before finishing'\n"
+    "    rule = 'run the validator before you finish'\n"
+    "    severity = Severity.BLOCK\n"
+    "    event_type = HookEventType('EVENT')\n"
+    "    def matches(self, payload: HookPayload) -> bool:\n"
+    "        return True\n"
+    "    def build_output(self, payload: HookPayload) -> ScarOutput:\n"
+    "        return ScarOutput(additional_context='Run the validator before you finish.', block=True)\n"
+    "\n"
+    "scar = Gate()\n"
+)
+
+
+def _run_gate(monkeypatch, tmp_path, capsys, adapter: str, event: str):
+    scars = tmp_path / "outside" / "scars"
+    scars.mkdir(parents=True)
+    (scars / "gate.py").write_text(_GATE_SCAR.replace("EVENT", event), encoding="utf-8")
+    monkeypatch.setenv("FSCARS_SCARS_DIR", str(scars))
+    monkeypatch.setenv("FSCARS_LOG_ROOT", str(tmp_path / "outside" / "store"))
+    payload = {
+        "hook_event_name": event,
+        "tool_name": "Bash",
+        "tool_input": {"command": "echo hi"},
+        "prompt": "do it",
+        "cwd": str(tmp_path),
+        "session_id": "t",
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    code = run_hook.main(["--adapter", adapter])
+    captured = capsys.readouterr()
+    return code, json.loads(captured.out), captured.err
+
+
+_REASON = "Run the validator before you finish."
+
+
+@pytest.mark.parametrize("event", ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SubagentStop"])
+def test_run_hook_codex_block_is_json_with_exit_zero(monkeypatch, tmp_path, capsys, event):
+    """Codex ignores the JSON of a hook that exits 2, on every blocking event."""
+    code, parsed, err = _run_gate(monkeypatch, tmp_path, capsys, "codex", event)
+    assert code == 0
+    assert err == ""
+    if event == "PreToolUse":
+        assert parsed["hookSpecificOutput"]["permissionDecision"] == "deny"
+        assert parsed["hookSpecificOutput"]["permissionDecisionReason"] == _REASON
+    else:
+        assert parsed["decision"] == "block"
+        assert parsed["reason"] == _REASON
+
+
+@pytest.mark.parametrize("event", ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop"])
+def test_run_hook_claude_code_block_exits_two_with_reason_on_stderr(monkeypatch, tmp_path, capsys, event):
+    code, _, err = _run_gate(monkeypatch, tmp_path, capsys, "claude_code", event)
+    assert code == 2
+    assert err == _REASON
+
+
+def test_run_hook_block_reason_reaches_stderr_as_utf8(monkeypatch, tmp_path):
+    """On a Windows console stderr defaults to cp1252; Claude Code reads the block reason from it as UTF-8."""
+    scars = tmp_path / "scars"
+    scars.mkdir()
+    reason = "Falta la verificación — no cierres."
+    (scars / "gate.py").write_text(_GATE_SCAR.replace("EVENT", "Stop").replace(_REASON, reason), encoding="utf-8")
+    monkeypatch.setenv("FSCARS_SCARS_DIR", str(scars))
+    monkeypatch.setenv("FSCARS_LOG_ROOT", str(tmp_path / "store"))
+    payload = {"hook_event_name": "Stop", "cwd": str(tmp_path), "session_id": "t"}
+    raw = io.BytesIO()
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    monkeypatch.setattr("sys.stderr", io.TextIOWrapper(raw, encoding="cp1252", errors="backslashreplace"))
+    assert run_hook.main(["--adapter", "claude_code"]) == 2
+    sys.stderr.flush()
+    assert raw.getvalue().decode("utf-8") == reason
+
+
+@pytest.mark.parametrize("adapter", ["codex", "claude_code"])
+def test_run_hook_warning_exits_zero_with_empty_stderr(monkeypatch, tmp_path, capsys, adapter):
+    warn = _GATE_SCAR.replace("block=True", "block=False")
+    monkeypatch.setattr(sys.modules[__name__], "_GATE_SCAR", warn)
+    code, parsed, err = _run_gate(monkeypatch, tmp_path, capsys, adapter, "PreToolUse")
+    assert (code, err) == (0, "")
+    assert parsed["hookSpecificOutput"] == {"hookEventName": "PreToolUse", "additionalContext": _REASON}
+
+
+@pytest.mark.parametrize("adapter", ["codex", "claude_code"])
+def test_run_hook_block_reason_falls_back_to_system_message(monkeypatch, tmp_path, capsys, adapter):
+    scar = _GATE_SCAR.replace("additional_context=", "system_message=")
+    assert scar != _GATE_SCAR
+    monkeypatch.setattr(sys.modules[__name__], "_GATE_SCAR", scar)
+    _, parsed, err = _run_gate(monkeypatch, tmp_path, capsys, adapter, "Stop")
+    assert parsed == {"decision": "block", "reason": _REASON, "systemMessage": _REASON}
+    assert err == ("" if adapter == "codex" else _REASON)
+
+
+@pytest.mark.parametrize("adapter", ["codex", "claude_code"])
+def test_run_hook_stop_block_is_top_level_only(monkeypatch, tmp_path, capsys, adapter):
+    _, parsed, _ = _run_gate(monkeypatch, tmp_path, capsys, adapter, "Stop")
+    assert parsed == {"decision": "block", "reason": _REASON}
+
+
+def test_run_hook_codex_pretool_deny_exits_zero_with_json(monkeypatch, tmp_path, capsys):
+    """Codex honors a PreToolUse deny only as JSON with exit 0 (exit 2 = failed hook, call proceeds)."""
+    outside = tmp_path / "outside"
+    (outside / "scars").mkdir(parents=True)
+    (outside / "scars" / "deny_raw.py").write_text(_DENY_WRITE_SCAR, encoding="utf-8")
+    monkeypatch.setenv("FSCARS_SCARS_DIR", str(outside / "scars"))
+    monkeypatch.setenv("FSCARS_LOG_ROOT", str(outside / "store"))
+    patch = "*** Begin Patch\n*** Add File: data/raw/x.csv\n+a\n*** End Patch\n"
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "apply_patch",
+        "tool_input": {"command": patch, "file_path": "data/raw/x.csv"},
+        "cwd": str(tmp_path),
+        "session_id": "t",
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    code = run_hook.main(["--adapter", "codex"])
+    parsed = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert parsed["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "read-only" in parsed["hookSpecificOutput"]["permissionDecisionReason"]

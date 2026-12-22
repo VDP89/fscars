@@ -13,6 +13,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Logo + brand assets.
 - Homebrew tap.
 
+## [0.12.0] — 2026-12-22
+
+**Run `fscar init --no-scars` again in every Claude Code project after upgrading.**
+
+### Fixed
+
+- **Claude Code: `fscar init` wrote a `.claude/settings.json` that Claude Code rejects.**
+  It registered the hook as `{"command": ...}` instead of
+  `{"hooks": [{"type": "command", "command": ...}]}`. Claude Code 2.1.333 then loads
+  nothing from that file: no fscars hook, and none of the project's own hooks and
+  permission rules. `fscar init` now writes the documented shape and replaces the old
+  entries, and `fscar doctor`, which reported the old shape as wired, now warns about it.
+- **`fscar init` no longer erases a config file it cannot read.** A
+  `.claude/settings.json` or `.codex/hooks.json` saved with a UTF-8 BOM, which Claude
+  Code accepts, or with invalid JSON was replaced by the fscars entries alone. The BOM
+  is now accepted, and any other unreadable file is left as it is with an error.
+- **Codex: blocking scars now block.** Since v0.4.0, `run_hook` answered a Codex block
+  with JSON, exit code 2 and nothing on stderr. Codex reads the JSON only on
+  exit 0, so it ignored the response: a blocking scar on `PreToolUse`,
+  `UserPromptSubmit`, `Stop` or `SubagentStop` was logged as `blocked` and did not
+  stop anything, and `PostToolUse` feedback was lost. `run_hook` now exits 0 on every
+  Codex event and the JSON carries the decision. `PermissionRequest` already did.
+  v0.11.0 and this fix were compared in live sessions on Windows (codex-cli
+  0.166.0-alpha.6) and Linux (0.172.0); v0.4.0 to v0.10.0 have the same code path. The
+  test suite had pinned exit code 2 without a live check. **If you use fscars with Codex, upgrade, and do not read earlier `blocked` rows of
+  those events in `fires.jsonl` as prevented actions.**
+- **Codex: `Stop` output follows its strict schema** (top-level `decision` / `reason` /
+  `systemMessage`, no `hookSpecificOutput`), as `SubagentStop` already did.
+- **Claude Code: warnings and block reasons now reach the model.** With v0.11.0 and a
+  correctly wired hook, Claude Code 2.1.333 stopped the action on a block but did not
+  get the reason, because stderr was empty, and discarded the context of a non-blocking
+  scar, because the JSON lacked `hookEventName`. A `PreToolUse` block is now `permissionDecision: "deny"` with
+  `permissionDecisionReason`, other events use top-level `decision` / `reason`, and
+  context carries `hookEventName`. The exit code is still 2, with the reason on stderr.
+
+### Changed
+
+- **Claude Code: a non-blocking `Stop` scar injects no context.** On that event,
+  context keeps the conversation going, which is a block in effect.
+- **Codex: a non-blocking `Stop` scar now speaks through `systemMessage`**, the only
+  context channel in that event's schema.
+- **Check your blocking `Stop` and `SubagentStop` scars before upgrading.** On Codex, and
+  on Claude Code projects wired by `fscar init`, they had no effect until now. One that
+  always matches will keep the agent working: let it pass when
+  `payload.raw["stop_hook_active"]` is true.
+
+### Added
+
+- `FSCARS_SCARS_DIR` and `FSCARS_LOG_ROOT` make the hook load the scars from, and write
+  the logs to, a directory outside the project. The `fscar` commands do not read them.
+
 ## [0.11.0] — 2026-09-11
 
 ### Added
@@ -303,7 +354,8 @@ Initial alpha. Bootstrapped during a single session at DG Ingenieria SRL.
 - Engine swallows scar exceptions for the same reason — a buggy scar in the
   registry does not crash the dispatch.
 
-[Unreleased]: https://github.com/Vdp89/fscars/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Vdp89/fscars/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Vdp89/fscars/releases/tag/v0.12.0
 [0.11.0]: https://github.com/Vdp89/fscars/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Vdp89/fscars/releases/tag/v0.10.0
 [0.2.0]: https://github.com/Vdp89/fscars/releases/tag/v0.2.0

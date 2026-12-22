@@ -1,12 +1,12 @@
 # Codex integration plan
 
-Status: **all ten native Codex hook events registered, as of v0.8.0.** Three of
-them can block: **`PreToolUse`** (deterministic on the surfaces Codex exposes to
-it), **`PermissionRequest`** (a scar can deny the approval of a `Bash` /
-`apply_patch` / MCP request) and **`SubagentStop`**. Three carry context only:
-`SubagentStart`, `PreCompact`, `PostCompact`. The remaining four mirror the
-Claude Code lifecycle (`SessionStart`, `UserPromptSubmit`, `PostToolUse`,
-`Stop`). The `AGENTS.md` instruction block is retained as an operational
+Status: **ten Codex hook events registered, as of v0.8.0.** Five of them can block:
+**`PreToolUse`** (deterministic on the surfaces Codex exposes to it),
+**`PermissionRequest`** (a scar can deny the approval of a `Bash` / `apply_patch` /
+MCP request), **`UserPromptSubmit`**, **`Stop`** and **`SubagentStop`**. Blocks on
+all but `PermissionRequest` take effect only from v0.12.0 (see "Exit code" below).
+`PostToolUse` returns feedback after the tool ran. `SessionStart`, `SubagentStart`,
+`PreCompact` and `PostCompact` carry context only. The `AGENTS.md` instruction block is retained as an operational
 fallback and audit contract. The sections below record how each surface landed,
 in the order it shipped.
 
@@ -185,9 +185,8 @@ scar opts in by setting `event_type = HookEventType.PERMISSION_REQUEST`;
 `tool_matchers` filter by `tool_name` just like `PreToolUse`. Two surface-specific
 details (confirmed in the PR #12 review against the doc):
 
-- **Exit code 0.** The deny travels through the JSON decision object only; the
-  doc does not list exit code 2 as a decision path for `PermissionRequest`, so
-  `run_hook` returns 0 here (unlike `PreToolUse`/`Stop`, where exit 2 also blocks).
+- **Exit code 0.** The deny travels through the JSON decision object only. Since
+  v0.12.0 `run_hook` returns 0 on every Codex event (see "Exit code" below).
 - **Canonical `apply_patch`.** For the tool-use events, `apply_patch` is bridged
   to `Edit` so the cross-platform cookbook scars fire. On `PermissionRequest` —
   a Codex-specific surface — the canonical `apply_patch` name is preserved, so a
@@ -204,10 +203,8 @@ the top-level feedback form, same as the other non-`PreToolUse` events:
 {"decision": "block", "reason": "report batch coverage before you stop."}
 ```
 
-Three differences from `PermissionRequest`:
+Two differences from `PermissionRequest`:
 
-- **Exit code 2 is a documented block path** for `SubagentStop`, so `run_hook`
-  returns the normal block exit code here (no special-casing).
 - **The output schema is top-level only.** `subagent-stop.command.output.schema.json`
   is `additionalProperties: false` and has no `hookSpecificOutput`; the allowed
   keys are `continue` / `decision` / `reason` / `stopReason` / `suppressOutput` /
@@ -217,6 +214,27 @@ Three differences from `PermissionRequest`:
   so a `SubagentStop` scar reads `payload.raw["agent_type"]` /
   `payload.raw["last_assistant_message"]` in its `matches()`; `tool_matchers`
   does not apply.
+
+## Exit code: 0 on every Codex event (v0.12.0)
+
+Codex documents two block paths: JSON on stdout with exit 0, or exit 2 with the
+reason on stderr. Up to v0.11.0 `run_hook` mixed them: JSON on stdout, exit 2 and
+nothing on stderr. Codex ignored that response. Live sessions of 2026-12-22, one per
+event and platform, with the same result on Windows (codex-cli 0.166.0-alpha.6) and
+Linux (0.172.0):
+
+| Event | v0.11.0: JSON, exit 2, empty stderr | v0.12.0: JSON, exit 0 |
+| --- | --- | --- |
+| `PreToolUse` | the denied file was created | denied; the reason reached the model |
+| `PostToolUse` | the feedback did not reach the model | the feedback reached the model |
+| `UserPromptSubmit` | the prompt ran | the prompt was rejected |
+| `Stop` | the turn ended | the turn continued with the reason |
+| `SubagentStop` | the subagent ended | the subagent continued with the reason |
+
+Exit 2 with the reason on stderr blocked in the Linux sessions and did not block in
+the Windows ones (two different Codex versions, so the cause is not isolated).
+`run_hook` uses JSON with exit 0 everywhere. `PermissionRequest` already exited 0 and
+was not part of this check. macOS was not tested.
 
 ## Context surfaces — SubagentStart / PreCompact / PostCompact (added post-v0.7.0)
 
