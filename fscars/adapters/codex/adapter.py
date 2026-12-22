@@ -626,8 +626,7 @@ class CodexAdapter(Adapter):
         * ``SubagentStop`` block → top-level ``decision: "block"`` + ``reason``
           only (its output schema is ``additionalProperties: false`` with no
           ``hookSpecificOutput``); ``systemMessage`` is the surface's only context
-          channel. ``run_hook`` exits 2 (a documented ``SubagentStop`` block path,
-          unlike ``PermissionRequest``).
+          channel. ``Stop`` shares this shape.
         * ``SubagentStart`` → context only: ``hookSpecificOutput.additionalContext``
           + ``systemMessage``; its schema has no ``decision``, so it cannot block.
         * ``PreCompact`` / ``PostCompact`` → context only via top-level
@@ -636,6 +635,8 @@ class CodexAdapter(Adapter):
         * Any other event block → ``decision: "block"`` feedback with the
           originating event echoed in ``hookSpecificOutput``; the tool already ran.
         * Non-blocking context is injected via ``additionalContext``.
+
+        The JSON carries the decision: ``run_hook`` always exits 0 for Codex.
         """
         if output.is_empty:
             return "{}"

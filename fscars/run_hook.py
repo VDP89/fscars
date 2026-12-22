@@ -1,8 +1,9 @@
 """Single hook entrypoint — `python -m fscars.run_hook`.
 
 Reads the hook payload from stdin, dispatches through the adapter and the
-engine, and writes the platform-formatted output to stdout. Exit code 2
-when any matching scar blocks the tool call.
+engine, and writes the platform-formatted output to stdout. On a block,
+Claude Code gets exit code 2 plus the reason on stderr; Codex gets exit code 0,
+because JSON with exit 0 is the block path it honors on every platform tested.
 
 This replaces the per-scar hook script architecture from the original
 Lucy Syndrome reference: settings.json wires this single command for every
@@ -24,7 +25,7 @@ from fscars.adapters.claude_code import ClaudeCodeAdapter
 from fscars.adapters.codex import CodexAdapter
 from fscars.core import engine
 from fscars.core.engine import ScarRegistry
-from fscars.core.payload import AUTOMATIC_PROMPT_PREFIXES, HookEventType
+from fscars.core.payload import AUTOMATIC_PROMPT_PREFIXES
 from fscars.core.store import default_store
 
 _ADAPTERS: dict[str, type[Adapter]] = {
@@ -32,20 +33,9 @@ _ADAPTERS: dict[str, type[Adapter]] = {
     "codex": CodexAdapter,
 }
 
-# Surfaces where exit code 2 is NOT a documented block path: the block (if any)
-# is carried by the JSON response, so run_hook returns 0 for them.
-_EXIT_ZERO_EVENTS = frozenset(
-    {
-        HookEventType.PERMISSION_REQUEST,
-        HookEventType.SUBAGENT_START,
-        HookEventType.PRE_COMPACT,
-        HookEventType.POST_COMPACT,
-    }
-)
-
 
 def _force_utf8_io() -> None:
-    """Force stdin/stdout to UTF-8 regardless of platform.
+    """Force stdin/stdout/stderr to UTF-8 regardless of platform.
 
     On Windows the default console encoding is cp1252, so a scar message with
     a non-ASCII character (e.g. the em-dash in the ``large-write-review``
@@ -53,9 +43,10 @@ def _force_utf8_io() -> None:
     byte ``0x97`` instead of the UTF-8 sequence ``e2 80 94``. Codex and Claude
     Code both read hook stdout as UTF-8, so without this the hook output is
     corrupted on Windows. Likewise an incoming payload with accented text in
-    ``tool_input`` must be read as UTF-8, not cp1252.
+    ``tool_input`` must be read as UTF-8, not cp1252. stderr carries the block
+    reason that Claude Code reads.
     """
-    for stream in (sys.stdin, sys.stdout):
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if callable(reconfigure):
             with suppress(ValueError, OSError):  # exotic/non-reconfigurable streams
@@ -140,27 +131,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     sys.stdout.write(adapter.emit_output(result.output, payload))
 
-    if result.output.block and payload.event_type not in _EXIT_ZERO_EVENTS:
-        # On exit 2 both runtimes read the reason from stderr.
+    # Codex ignores the JSON of a hook that exits 2: it needs the reason on stderr, and on Windows
+    # (codex-cli 0.166.0-alpha.6) even that did not block. JSON with exit 0 blocked on Windows and on
+    # Linux (0.172.0). Live results per event: docs/codex_integration_plan.md, "Exit code".
+    if args.adapter == "codex":
+        return 0
+    if result.output.block:
+        # On exit 2 Claude Code reads the reason from stderr.
         sys.stderr.write(
             result.output.additional_context
             or result.output.system_message
             or "fscars: blocked by a functional scar."
         )
 
-    # Some Codex surfaces do not use exit code 2 as a decision path, so a block
-    # there must NOT exit 2: PermissionRequest conveys its denial through the
-    # nested JSON decision object, and SubagentStart / Pre-PostCompact are
-    # context-injection surfaces whose schemas have no `decision` at all. Their
-    # output is the contract; exit 0. See developers.openai.com/codex/hooks.
-    if payload.event_type in _EXIT_ZERO_EVENTS:
-        return 0
-    # Codex honors a PreToolUse deny / Stop block only as JSON with exit 0: with exit 2 it marks the
-    # hook run as failed and lets the call proceed (live check, codex-cli 0.166.0-alpha.6, Windows,
-    # 2026-12-01). The JSON emitted above carries the decision.
-    if (args.adapter == "codex" and result.output.block
-            and payload.event_type in (HookEventType.PRE_TOOL_USE, HookEventType.STOP)):
-        return 0
     return result.exit_code
 
 

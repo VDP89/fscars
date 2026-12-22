@@ -13,6 +13,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Logo + brand assets.
 - Homebrew tap.
 
+## [0.12.0] — 2026-12-22
+
+### Fixed
+
+- **Codex: blocking scars now block.** Since v0.4.0, `run_hook` answered a Codex block
+  with the right JSON, exit code 2 and nothing on stderr. Codex reads the JSON only on
+  exit 0, so it ignored the response: a blocking scar on `PreToolUse`,
+  `UserPromptSubmit`, `Stop` or `SubagentStop` was logged as `blocked` and did not
+  stop anything, and `PostToolUse` feedback was lost. `run_hook` now exits 0 on every
+  Codex event and the JSON carries the decision. `PermissionRequest` already did.
+  v0.11.0 and this fix were compared in live sessions on Windows (codex-cli
+  0.166.0-alpha.6) and Linux (0.172.0); the test suite had only checked the JSON.
+  **If you use fscars with Codex, upgrade, and do not read earlier `blocked` rows of
+  those events in `fires.jsonl` as prevented actions.**
+- **Codex: `Stop` output follows its strict schema** (top-level `decision` / `reason` /
+  `systemMessage`, no `hookSpecificOutput`), as `SubagentStop` already did.
+- **Claude Code: documented block shapes.** A `PreToolUse` block is now
+  `permissionDecision: "deny"` with `permissionDecisionReason`; other events use
+  top-level `decision` / `reason`; context carries `hookEventName`. The exit code is
+  still 2, and the reason is now also written to stderr, where Claude Code reads it.
+
+### Changed
+
+- **Claude Code: a non-blocking `Stop` scar injects no context.** On that event,
+  context keeps the conversation going, which is a block in effect.
+
+### Added
+
+- `FSCARS_SCARS_DIR` and `FSCARS_LOG_ROOT` load the scars from, and write the logs to,
+  a directory outside the project.
+
 ## [0.11.0] — 2026-09-11
 
 ### Added
@@ -303,7 +334,8 @@ Initial alpha. Bootstrapped during a single session at DG Ingenieria SRL.
 - Engine swallows scar exceptions for the same reason — a buggy scar in the
   registry does not crash the dispatch.
 
-[Unreleased]: https://github.com/Vdp89/fscars/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Vdp89/fscars/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Vdp89/fscars/releases/tag/v0.12.0
 [0.11.0]: https://github.com/Vdp89/fscars/releases/tag/v0.11.0
 [0.10.0]: https://github.com/Vdp89/fscars/releases/tag/v0.10.0
 [0.2.0]: https://github.com/Vdp89/fscars/releases/tag/v0.2.0
