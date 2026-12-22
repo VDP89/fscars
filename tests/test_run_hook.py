@@ -492,6 +492,25 @@ def test_run_hook_block_reason_reaches_stderr_as_utf8(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("adapter", ["codex", "claude_code"])
+def test_run_hook_warning_exits_zero_with_empty_stderr(monkeypatch, tmp_path, capsys, adapter):
+    warn = _GATE_SCAR.replace("block=True", "block=False")
+    monkeypatch.setattr(sys.modules[__name__], "_GATE_SCAR", warn)
+    code, parsed, err = _run_gate(monkeypatch, tmp_path, capsys, adapter, "PreToolUse")
+    assert (code, err) == (0, "")
+    assert parsed["hookSpecificOutput"] == {"hookEventName": "PreToolUse", "additionalContext": _REASON}
+
+
+@pytest.mark.parametrize("adapter", ["codex", "claude_code"])
+def test_run_hook_block_reason_falls_back_to_system_message(monkeypatch, tmp_path, capsys, adapter):
+    scar = _GATE_SCAR.replace("additional_context=", "system_message=")
+    assert scar != _GATE_SCAR
+    monkeypatch.setattr(sys.modules[__name__], "_GATE_SCAR", scar)
+    _, parsed, err = _run_gate(monkeypatch, tmp_path, capsys, adapter, "Stop")
+    assert parsed == {"decision": "block", "reason": _REASON, "systemMessage": _REASON}
+    assert err == ("" if adapter == "codex" else _REASON)
+
+
+@pytest.mark.parametrize("adapter", ["codex", "claude_code"])
 def test_run_hook_stop_block_is_top_level_only(monkeypatch, tmp_path, capsys, adapter):
     _, parsed, _ = _run_gate(monkeypatch, tmp_path, capsys, adapter, "Stop")
     assert parsed == {"decision": "block", "reason": _REASON}

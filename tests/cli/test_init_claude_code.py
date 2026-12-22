@@ -20,9 +20,10 @@ runner = CliRunner()
 def _wired_commands(settings_path: Path) -> list[str]:
     settings = json.loads(settings_path.read_text(encoding="utf-8"))
     return [
-        entry.get("command")
-        for entries in settings.get("hooks", {}).values()
-        for entry in entries
+        handler["command"]
+        for groups in settings["hooks"].values()
+        for group in groups
+        for handler in group["hooks"]
     ]
 
 
@@ -37,6 +38,20 @@ def test_init_claude_code_wires_settings(tmp_path: Path):
     settings_path = tmp_path / ".claude" / "settings.json"
     assert settings_path.exists()
     assert ClaudeCodeAdapter.HOOK_COMMAND in _wired_commands(settings_path)
+
+
+def test_doctor_flags_the_flat_entries_claude_code_rejects(tmp_path: Path):
+    runner.invoke(app, ["init", str(tmp_path)])
+    assert "[PASS] Claude Code hook wired" in runner.invoke(app, ["doctor", "--project", str(tmp_path)]).output
+
+    settings_path = tmp_path / ".claude" / "settings.json"
+    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    settings["hooks"]["Stop"].append({"command": ClaudeCodeAdapter.HOOK_COMMAND})
+    settings_path.write_text(json.dumps(settings), encoding="utf-8")
+    assert "[WARN] Claude Code hook wired" in runner.invoke(app, ["doctor", "--project", str(tmp_path)]).output
+
+    runner.invoke(app, ["init", str(tmp_path)])
+    assert "[PASS] Claude Code hook wired" in runner.invoke(app, ["doctor", "--project", str(tmp_path)]).output
 
 
 def test_init_defaults_to_claude_code(tmp_path: Path):

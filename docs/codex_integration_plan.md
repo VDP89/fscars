@@ -1,12 +1,12 @@
 # Codex integration plan
 
-Status: **all ten native Codex hook events registered, as of v0.8.0.** Three of
-them can block: **`PreToolUse`** (deterministic on the surfaces Codex exposes to
-it), **`PermissionRequest`** (a scar can deny the approval of a `Bash` /
-`apply_patch` / MCP request) and **`SubagentStop`**. Three carry context only:
-`SubagentStart`, `PreCompact`, `PostCompact`. The remaining four mirror the
-Claude Code lifecycle (`SessionStart`, `UserPromptSubmit`, `PostToolUse`,
-`Stop`). The `AGENTS.md` instruction block is retained as an operational
+Status: **ten Codex hook events registered, as of v0.8.0.** Five of them can block:
+**`PreToolUse`** (deterministic on the surfaces Codex exposes to it),
+**`PermissionRequest`** (a scar can deny the approval of a `Bash` / `apply_patch` /
+MCP request), **`UserPromptSubmit`**, **`Stop`** and **`SubagentStop`**. Blocks on
+all but `PermissionRequest` take effect only from v0.12.0 (see "Exit code" below).
+`PostToolUse` returns feedback after the tool ran. `SessionStart`, `SubagentStart`,
+`PreCompact` and `PostCompact` carry context only. The `AGENTS.md` instruction block is retained as an operational
 fallback and audit contract. The sections below record how each surface landed,
 in the order it shipped.
 
@@ -231,7 +231,8 @@ Linux (0.172.0):
 | `Stop` | the turn ended | the turn continued with the reason |
 | `SubagentStop` | the subagent ended | the subagent continued with the reason |
 
-Exit 2 with the reason on stderr blocked on Linux and did not block on Windows, so
+Exit 2 with the reason on stderr blocked in the Linux sessions and did not block in
+the Windows ones (two different Codex versions, so the cause is not isolated).
 `run_hook` uses JSON with exit 0 everywhere. `PermissionRequest` already exited 0 and
 was not part of this check. macOS was not tested.
 

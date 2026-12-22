@@ -131,9 +131,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     sys.stdout.write(adapter.emit_output(result.output, payload))
 
-    # Codex ignores the JSON of a hook that exits 2: it needs the reason on stderr, and on Windows
-    # (codex-cli 0.166.0-alpha.6) even that did not block. JSON with exit 0 blocked on Windows and on
-    # Linux (0.172.0). Live results per event: docs/codex_integration_plan.md, "Exit code".
+    # Codex ignores the JSON of a hook that exits 2, and exit 2 with the reason on stderr did not block
+    # in every live session. JSON with exit 0 did: docs/codex_integration_plan.md, "Exit code".
     if args.adapter == "codex":
         return 0
     if result.output.block:

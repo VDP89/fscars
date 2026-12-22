@@ -125,11 +125,17 @@ class ClaudeCodeAdapter(Adapter):
 
     SETTINGS_FILE = ".claude/settings.json"
     HOOK_COMMAND = "python -m fscars.run_hook --adapter claude_code"
+    WANTED_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop")
+
+    @staticmethod
+    def _is_fscars(handler: Any) -> bool:
+        return isinstance(handler, dict) and "fscars.run_hook" in str(handler.get("command", ""))
 
     def install(self, project_root: Path) -> None:
         """Add fscars entries to .claude/settings.json under project_root.
 
-        Idempotent: re-running install does not duplicate entries.
+        Idempotent. Replaces the flat ``{"command": ...}`` entries written up to
+        v0.11.0: Claude Code rejects the whole settings file because of them.
         """
         settings_path = project_root / self.SETTINGS_FILE
         settings_path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,26 +150,14 @@ class ClaudeCodeAdapter(Adapter):
 
         hooks = settings.setdefault("hooks", {})
 
-        wanted_events = (
-            "SessionStart",
-            "UserPromptSubmit",
-            "PreToolUse",
-            "PostToolUse",
-            "Stop",
-        )
-        entry = {"command": self.HOOK_COMMAND}
-
-        for event in wanted_events:
+        for event in self.WANTED_EVENTS:
             current = hooks.get(event) or []
             if not isinstance(current, list):
                 current = [current]
-            already = any(
-                isinstance(c, dict) and c.get("command") == self.HOOK_COMMAND
-                for c in current
-            )
-            if not already:
-                current.append(entry)
-            hooks[event] = current
+            groups = [g for g in current if not self._is_fscars(g)]
+            if not any(self._is_fscars(h) for g in groups if isinstance(g, dict) for h in g.get("hooks") or []):
+                groups.append({"hooks": [{"type": "command", "command": self.HOOK_COMMAND}]})
+            hooks[event] = groups
 
         settings_path.write_text(
             json.dumps(settings, indent=2, ensure_ascii=False) + "\n",
@@ -184,11 +178,16 @@ class ClaudeCodeAdapter(Adapter):
         for event, entries in list(hooks.items()):
             if not isinstance(entries, list):
                 continue
-            kept = [
-                e
-                for e in entries
-                if not (isinstance(e, dict) and e.get("command") == self.HOOK_COMMAND)
-            ]
+            kept = []
+            for entry in entries:
+                if self._is_fscars(entry):
+                    continue
+                handlers = entry.get("hooks") if isinstance(entry, dict) else None
+                if isinstance(handlers, list) and any(self._is_fscars(h) for h in handlers):
+                    entry["hooks"] = [h for h in handlers if not self._is_fscars(h)]
+                    if not entry["hooks"]:
+                        continue
+                kept.append(entry)
             if kept:
                 hooks[event] = kept
             else:

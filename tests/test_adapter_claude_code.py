@@ -90,6 +90,44 @@ def test_emit_output_posttool_context_and_block():
     assert parsed["hookSpecificOutput"] == {"hookEventName": "PostToolUse", "additionalContext": "ctx"}
 
 
+_HANDLER = {"type": "command", "command": ClaudeCodeAdapter.HOOK_COMMAND}
+_GROUP = {"hooks": [_HANDLER]}
+_FLAT = {"command": ClaudeCodeAdapter.HOOK_COMMAND}  # written up to v0.11.0; Claude Code rejects the whole file
+_OTHER = {"matcher": "Bash", "hooks": [{"type": "command", "command": "some-other-hook"}]}
+
+
+def _write_settings(project: Path, settings: dict) -> Path:
+    path = project / ".claude" / "settings.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    return path
+
+
+def test_install_migrates_flat_entries_and_keeps_the_rest(tmp_project: Path):
+    permissions = {"deny": ["Bash(rm:*)"]}
+    path = _write_settings(tmp_project, {"permissions": permissions, "hooks": {"PreToolUse": [_OTHER, _FLAT]}})
+    ClaudeCodeAdapter().install(tmp_project)
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    assert settings["permissions"] == permissions
+    assert settings["hooks"]["PreToolUse"] == [_OTHER, _GROUP]
+
+
+def test_install_keeps_a_handler_the_user_customized(tmp_project: Path):
+    custom = {"matcher": "Write", "hooks": [{**_HANDLER, "command": "/venv/bin/python -m fscars.run_hook", "timeout": 5}]}
+    path = _write_settings(tmp_project, {"hooks": {"PreToolUse": [custom]}})
+    ClaudeCodeAdapter().install(tmp_project)
+    assert json.loads(path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"] == [custom]
+
+
+def test_uninstall_removes_nested_and_flat_entries(tmp_project: Path):
+    shared = {"hooks": [{"type": "command", "command": "mine"}, _HANDLER]}
+    path = _write_settings(tmp_project, {"hooks": {"PreToolUse": [_OTHER, _FLAT, _GROUP, shared], "Stop": [_GROUP]}})
+    ClaudeCodeAdapter().uninstall(tmp_project)
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "hooks": {"PreToolUse": [_OTHER, {"hooks": [{"type": "command", "command": "mine"}]}]}
+    }
+
+
 def test_install_creates_settings(tmp_project: Path):
     adapter = ClaudeCodeAdapter()
     adapter.install(tmp_project)
@@ -97,12 +135,7 @@ def test_install_creates_settings(tmp_project: Path):
     settings_path = tmp_project / ".claude" / "settings.json"
     assert settings_path.exists()
     settings = json.loads(settings_path.read_text(encoding="utf-8"))
-    hooks = settings["hooks"]
-    assert "PreToolUse" in hooks
-    assert any(
-        item.get("command") == ClaudeCodeAdapter.HOOK_COMMAND
-        for item in hooks["PreToolUse"]
-    )
+    assert settings["hooks"] == {event: [_GROUP] for event in ClaudeCodeAdapter.WANTED_EVENTS}
 
 
 def test_install_is_idempotent(tmp_project: Path):
@@ -113,9 +146,7 @@ def test_install_is_idempotent(tmp_project: Path):
     settings = json.loads(
         (tmp_project / ".claude" / "settings.json").read_text(encoding="utf-8")
     )
-    pre = settings["hooks"]["PreToolUse"]
-    matching = [c for c in pre if c.get("command") == ClaudeCodeAdapter.HOOK_COMMAND]
-    assert len(matching) == 1
+    assert settings["hooks"]["PreToolUse"] == [_GROUP]
 
 
 def test_uninstall_removes_only_fscars_entries(tmp_project: Path):

@@ -9,6 +9,7 @@ from typing import Any
 import typer
 
 from fscars import __version__
+from fscars.adapters.claude_code import ClaudeCodeAdapter
 from fscars.adapters.codex import CodexAdapter
 from fscars.core.store import default_store
 
@@ -16,33 +17,24 @@ from fscars.core.store import default_store
 def _claude_code_items(project: Path) -> list[tuple[str, str, str]]:
     """Wiring checks for the Claude Code adapter."""
     settings_path = project / ".claude" / "settings.json"
-    settings_ok = False
-    if settings_path.exists():
-        try:
-            settings = json.loads(settings_path.read_text(encoding="utf-8"))
-            hooks = settings.get("hooks") or {}
-            settings_ok = any(
-                isinstance(v, list)
-                and any(
-                    isinstance(item, dict)
-                    and "fscars.run_hook" in str(item.get("command", ""))
-                    for item in v
-                )
-                for v in hooks.values()
-            )
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            settings_ok = False
+    missing = set(ClaudeCodeAdapter.WANTED_EVENTS) - _hooks_json_events(settings_path)
+    flat = False  # up to v0.11.0; Claude Code rejects the whole file because of one such entry
+    if not missing:
+        hooks = json.loads(settings_path.read_text(encoding="utf-8"))["hooks"]
+        groups = [g for value in hooks.values() if isinstance(value, list) for g in value]
+        flat = any(not isinstance(g, dict) or "hooks" not in g for g in groups)
+    settings_ok = not missing and not flat
     return [
         (
             "PASS" if settings_ok else "WARN",
             "Claude Code hook wired",
-            str(settings_path),
+            str(settings_path) if settings_ok else f"{settings_path} (run `fscar init` to repair it)",
         )
     ]
 
 
 def _hooks_json_events(hooks_path: Path) -> set[str]:
-    """Events in .codex/hooks.json that carry an fscars command handler."""
+    """Events in a hooks file (Codex or Claude Code) that carry an fscars command handler."""
     try:
         data = json.loads(hooks_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
