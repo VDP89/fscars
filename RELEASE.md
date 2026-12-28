@@ -56,8 +56,10 @@ The workflow then:
 1. Verifies the tag (`v0.2.0`) matches the pyproject version (`0.2.0`).
 2. Builds wheel + sdist with `python -m build`.
 3. Validates both distributions with `twine check`.
-4. Publishes to PyPI via OIDC.
-5. Creates a GitHub Release with auto-generated notes from the diff since
+4. Installs that wheel in an empty environment and checks that a starter scar
+   fires (`scripts/check_installed_wheel.py`). If it does not, nothing is published.
+5. Publishes to PyPI via OIDC.
+6. Creates a GitHub Release with auto-generated notes from the diff since
    the previous tag.
 
 If the version does not match, the workflow fails at step 1 — no upload
@@ -90,10 +92,11 @@ python -m pip install --upgrade pip
 pip install build twine
 python -m build
 python -m twine check dist/*
+python scripts/check_installed_wheel.py   # needs a single wheel in dist/
 ```
 
-If `twine check dist/*` reports anything other than `PASSED` for both files,
-**do not tag**. Fix the metadata first.
+If `twine check dist/*` reports anything other than `PASSED` for both files, or
+the last command does not end in `[OK]`, **do not tag**. Fix it first.
 
 ---
 

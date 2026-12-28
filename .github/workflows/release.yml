@@ -3,8 +3,9 @@ name: Release to PyPI
 # Triggered by pushing a tag of the form v*.*.* on the main branch.
 # The workflow:
 #   1. Builds wheel + sdist with `python -m build`.
-#   2. Publishes both to PyPI via OIDC trusted publishers (no API token).
-#   3. Creates a GitHub Release with auto-generated notes from CHANGELOG.
+#   2. Installs that wheel in an empty environment and checks that a scar fires.
+#   3. Publishes both to PyPI via OIDC trusted publishers (no API token).
+#   4. Creates a GitHub Release with auto-generated notes from CHANGELOG.
 
 on:
   push:
@@ -42,6 +43,9 @@ jobs:
 
       - name: Validate distributions with twine
         run: python -m twine check dist/*
+
+      - name: Install the wheel in an empty environment and fire a scar
+        run: python scripts/check_installed_wheel.py
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7

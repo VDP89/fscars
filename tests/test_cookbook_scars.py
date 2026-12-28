@@ -18,6 +18,14 @@ def test_large_write_review_triggers_above_threshold(payload_factory):
     assert large_scar.matches(p) is True
 
 
+def test_large_write_review_threshold_is_exact(payload_factory):
+    def write(lines: int):
+        return payload_factory(tool_input={"file_path": "src/x.py", "content": "\n".join(["line"] * lines)})
+
+    assert large_scar.matches(write(200)) is False
+    assert large_scar.matches(write(201)) is True
+
+
 def test_large_write_review_skips_short_writes(payload_factory):
     p = payload_factory(tool_input={"file_path": "src/x.py", "content": "tiny"})
     assert large_scar.matches(p) is False
