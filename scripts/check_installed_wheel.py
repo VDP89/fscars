@@ -68,7 +68,12 @@ def main() -> None:
         if SCAR_ID not in reply.get("hookSpecificOutput", {}).get("additionalContext", ""):
             sys.exit(f"[FAIL] a 250-line write did not fire {SCAR_ID}")
 
-    print(f"[OK] {wheels[0].name}: installed, scars loaded, {SCAR_ID} fired")
+        # A failed log write is silent by design, so the row itself is the only evidence.
+        log = project / ".fscars" / "logs" / "fires.jsonl"
+        if not log.exists() or SCAR_ID not in log.read_text(encoding="utf-8"):
+            sys.exit(f"[FAIL] {SCAR_ID} fired but left no row in .fscars/logs/fires.jsonl")
+
+    print(f"[OK] {wheels[0].name}: installed, scars loaded, {SCAR_ID} fired and logged")
 
 
 if __name__ == "__main__":
